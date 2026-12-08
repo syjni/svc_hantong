@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_labels.html" import status, urgent, residence %}
+{% block title %}접수 상세{% endblock %}
+{% block content %}
+  <a class="back-link" href="/staff/tickets">← 접수 목록</a>
+  <header class="page-heading split">
+    <div>
+      <h1>{{ ticket.ticket_no }}</h1>
+      <p class="context">{{ residence(home) }} <span class="dot" aria-hidden="true">·</span>
+        {{ ticket.defect_type or hazards.get(ticket.hazard_type, "유형 미확인") }}</p>
+    </div>
+    <div class="badges">
+      {% if ticket.urgent %}{{ urgent() }}{% endif %}
+      {{ status(ticket.status) }}
+    </div>
+  </header>
+  {% if ticket.urgent %}
+    <p class="feedback urgent-alert"><strong>긴급</strong> · {{ hazards.get(ticket.hazard_type, "위험 유형 확인 필요") }}</p>
+  {% endif %}
+  {% if saved %}<p class="feedback success" role="status">방문 일정을 저장했어요.</p>{% endif %}
+
+  <div class="detail-columns">
+    <section class="panel" aria-labelledby="details">
+      <h2 id="details">접수 내용</h2>
+      <dl class="data-grid">
+        <div><dt>발생 위치</dt><dd>{{ ticket.location or "미확인" }}</dd></div>
+        <div><dt>시작 시점</dt><dd>{{ ticket.started_at_raw or (ticket.started_at|string if ticket.started_at else "미확인") }}</dd></div>
+        <div class="full"><dt>증상</dt><dd>{{ ticket.symptom or "미확인" }}</dd></div>
+        <div><dt>정도</dt><dd>{{ ticket.severity or "미확인" }}</dd></div>
+        <div><dt>가까운 전기 설비</dt><dd>{{ ticket.hazard_nearby or "미확인" }}</dd></div>
+        <div><dt>접수일</dt><dd>{{ ticket.received_at|local_time or "미확인" }}</dd></div>
+        <div><dt>참고용 기한</dt><dd>{{ ticket.due_date.strftime("%Y.%m.%d") }}</dd></div>
+        {% if ticket.access_note %}<div class="full"><dt>방문 요청</dt><dd>{{ ticket.access_note }}</dd></div>{% endif %}
+        {% if ticket.visit_preference %}<div class="full"><dt>선호 시간</dt><dd>{{ ticket.visit_preference }}</dd></div>{% endif %}
+        {% if ticket.staff_note %}<div class="full"><dt>담당자 메모</dt><dd>{{ ticket.staff_note }}</dd></div>{% endif %}
+      </dl>
+      {% if ticket.needs_site_check or ticket.missing_fields %}
+        <p class="feedback check"><strong>추가 확인</strong>
+          {% if ticket.needs_site_check %} · 현장 확인 필요{% endif %}
+          {% for field in ticket.missing_fields or [] %} · {{ slot_names.get(field, field) }}{% endfor %}
+        </p>
+      {% endif %}
+    </section>
+
+    <section class="panel" aria-labelledby="visit">
+      <h2 id="visit">방문 일정</h2>
+      <p class="context">한국 시간</p>
+      {% if error %}<p class="feedback error" role="alert">{{ error }}</p>{% endif %}
+      {% if ticket.status == "DONE" %}
+        <p>처리 완료 · {{ ticket.visit_at|local_time or "일정 기록 없음" }}</p>
+      {% else %}
+        <form action="/staff/tickets/{{ ticket.id }}" method="post" class="stack">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="field">
+            <label for="visit-date">방문 날짜</label>
+            <input id="visit-date" name="visit_date" type="date" value="{{ visit_date }}" required>
+          </div>
+          <div class="field">
+            <label for="visit-time">방문 시간</label>
+            <input id="visit-time" name="visit_time" type="time" value="{{ visit_time }}" required>
+          </div>
+          <button type="submit" class="primary">방문 일정 저장</button>
+        </form>
+      {% endif %}
+    </section>
+  </div>
+
+  {% if call %}
+    {% if call.summary %}
+      <section class="panel followup" aria-labelledby="summary">
+        <h2 id="summary">인계 기록</h2>
+        <p class="preserve-lines">{{ call.summary }}</p>
+      </section>
+    {% endif %}
+    {% if turns %}
+      <details class="panel followup transcript">
+        <summary>통화 기록</summary>
+        <ol>
+          {% for turn in turns %}
+            <li><strong>{{ "입주민" if turn.speaker == "resident" else "한통" }}</strong><span>{{ turn.text }}</span></li>
+          {% endfor %}
+        </ol>
+      </details>
+    {% endif %}
+  {% endif %}
+{% endblock %}

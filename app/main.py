@@ -1,10 +1,30 @@
+import os
+import secrets
+
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.middleware.sessions import SessionMiddleware
 
 from app.db.session import get_engine
+from app.staff import auth, notices, tickets
+from app.staff.presentation import STAFF_DIRECTORY
 
 app = FastAPI(title="한통")
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=secrets.token_urlsafe(32),
+    session_cookie="hantong_staff",
+    same_site="strict",
+    https_only=os.getenv("STAFF_COOKIE_SECURE") == "1",
+    max_age=8 * 60 * 60,
+    path="/staff",
+)
+app.mount("/staff/static", StaticFiles(directory=STAFF_DIRECTORY / "static"), name="staff_static")
+app.include_router(auth.router)
+app.include_router(tickets.router)
+app.include_router(notices.router)
 
 
 @app.get("/health")

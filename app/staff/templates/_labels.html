@@ -1,0 +1,7 @@
+{% macro status(value) -%}
+  <span class="badge{% if value == 'NEEDS_INFO' %} attention{% endif %}">{{ statuses.get(value, '상태 미확인') }}</span>
+{%- endmacro %}
+{% macro urgent() -%}<span class="badge urgent">긴급</span>{%- endmacro %}
+{% macro residence(home) -%}
+  {% if home %}{{ home.building }}동 {{ home.unit }}호{% else %}세대 미확인{% endif %}
+{%- endmacro %}

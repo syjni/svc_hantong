@@ -20,6 +20,8 @@ services:
       LLM_PROVIDER: "${LLM_PROVIDER:-rule}"
       LLM_MODEL: "${LLM_MODEL:-}"
       LLM_API_KEY: "${LLM_API_KEY:-}"
+      STAFF_PASSWORD: "${STAFF_PASSWORD:-}"
+      STAFF_COOKIE_SECURE: "${STAFF_COOKIE_SECURE:-0}"
     depends_on:
       db:
         condition: service_healthy

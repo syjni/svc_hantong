@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}공지 관리{% endblock %}
+{% block content %}
+  <header class="page-heading">
+    <h1>공지 관리</h1>
+    <p class="context">한빛마을 <span class="dot" aria-hidden="true">·</span> 공지 {{ entries|length }}건</p>
+  </header>
+  {% if saved %}<p class="feedback success" role="status">공지를 저장했어요.</p>{% endif %}
+
+  <div class="notice-columns">
+    <section aria-labelledby="notices">
+      <h2 id="notices" class="sr-only">공지 목록</h2>
+      <ul class="notice-list">
+        {% for notice in entries %}
+          <li class="panel notice-card">
+            <div class="split">
+              <div>
+                <div class="badges">
+                  <span class="badge{% if notice.is_active %} published{% endif %}">{{ "공개" if notice.is_active else "비공개" }}</span>
+                  <span class="muted">{{ notice.building ~ "동" if notice.building else "단지 전체" }} · {{ notice.topic }}</span>
+                </div>
+                <h3>{{ notice.title }}</h3>
+              </div>
+              <a class="button secondary" href="/staff/notices?edit={{ notice.id }}#notice-form"
+                aria-label="{{ notice.title }} 수정">수정</a>
+            </div>
+            <p class="preserve-lines">{{ notice.body }}</p>
+            {% if notice.updated_at %}<p class="context">최근 수정 {{ notice.updated_at|local_time }}</p>{% endif %}
+          </li>
+        {% else %}
+          <li class="panel empty">등록된 공지가 없어요.</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="panel" id="notice-form" aria-labelledby="form-title">
+      <h2 id="form-title">{{ "공지 수정" if editing else "새 공지" }}</h2>
+      {% if error %}<p class="feedback error" role="alert">{{ error }}</p>{% endif %}
+      <form action="/staff/notices{% if editing %}/{{ editing.id }}{% endif %}" method="post" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field">
+          <label for="notice-title">제목</label>
+          <input id="notice-title" name="title" value="{{ form.title }}" maxlength="100" required>
+        </div>
+        <div class="field">
+          <label for="body">내용</label>
+          <textarea id="body" name="body" rows="4" maxlength="2000" required>{{ form.body }}</textarea>
+        </div>
+        <div class="form-columns">
+          <div class="field">
+            <label for="topic">종류</label>
+            <select id="topic" name="topic" required>
+              <option value="">선택</option>
+              {% for topic in topics %}
+                <option value="{{ topic }}"{% if form.topic == topic %} selected{% endif %}>{{ topic }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="building">대상 동</label>
+            <select id="building" name="building">
+              <option value="">단지 전체</option>
+              {% for building in buildings %}
+                <option value="{{ building }}"{% if form.building == building %} selected{% endif %}>{{ building }}동</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="starts">게시 시작 (선택)</label>
+          <input id="starts" name="starts_at" type="datetime-local" value="{{ form.starts_at }}">
+        </div>
+        <div class="field">
+          <label for="ends">게시 종료 (선택)</label>
+          <input id="ends" name="ends_at" type="datetime-local" value="{{ form.ends_at }}">
+        </div>
+        <label class="checkbox">
+          <input type="checkbox" name="is_active" value="true"{% if form.is_active %} checked{% endif %}>
+          공지 공개
+        </label>
+        <div class="form-buttons">
+          <button type="submit" class="primary">공지 저장</button>
+          {% if editing %}<a class="button secondary" href="/staff/notices">취소</a>{% endif %}
+        </div>
+      </form>
+    </section>
+  </div>
+{% endblock %}

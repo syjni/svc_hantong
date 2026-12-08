@@ -54,6 +54,19 @@ docker compose run --rm -e LLM_PROVIDER=rule app python -m app.voice.text_simula
 
 다른 세대 정보는 조회 없이 거절하고 민감 번호는 기록 전에 가린다. 안전 문구는 시연용이다. [한국가스안전공사](https://www.kgs.or.kr/kgs/abad/view.do) · [국민안전24 전기·가스](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=electircGasAccident&menuSn=4) · [국민안전24 화재](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=fires&menuSn=4)
 
+## 담당자 화면
+
+`.env`에 로컬 담당자 비밀번호 `STAFF_PASSWORD`를 지정하고 아래 명령을 실행한다. 로컬 HTTP에서는 `STAFF_COOKIE_SECURE=0`을 사용한다.
+
+```powershell
+docker compose up -d --build --wait app
+Start-Process 'http://127.0.0.1:8000/staff/tickets'
+```
+
+- 접수 목록은 긴급, 확인 필요, 접수, 방문 예정, 처리 완료 순으로 보여 준다. 같은 우선순위에서는 처리 기한이 가까운 건을 먼저 보여 준다.
+- 접수 상세에서 한국 시간으로 방문 날짜와 시간을 저장하면 상태가 `SCHEDULED`로 바뀌고 `ticket.visit_at`에 일정이 남는다. 재전화 조회에서 읽을 일정 필드다.
+- 공지 관리에서 가상 단지 공지를 등록하거나 수정한다. 변경된 공지와 갱신 시각은 DB에 바로 저장된다.
+
 ## 기준 문서 동기화
 
 원본을 수정한 뒤 저장소 루트에서 실행한다. `docs/`의 네 기준 문서를 상위 `SVC_Seoul_AI` 폴더의 원본으로 덮어쓴다.
