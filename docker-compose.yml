@@ -24,6 +24,15 @@ services:
       STAFF_PASSWORD: "${STAFF_PASSWORD:-}"
       STAFF_COOKIE_SECURE: "${STAFF_COOKIE_SECURE:-0}"
       NOTICE_STALE_HOURS: "${NOTICE_STALE_HOURS:-24}"
+      DEEPGRAM_API_KEY: "${DEEPGRAM_API_KEY:-}"
+      BROWSER_STT: "${BROWSER_STT:-auto}"
+      XDG_CACHE_HOME: /voice-cache
+      SUPERTONIC_CACHE_DIR: /voice-cache/supertonic3
+      HF_HOME: /voice-cache/huggingface
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HUB_DISABLE_XET: "1"
+    volumes:
+      - voice_models:/voice-cache
     depends_on:
       db:
         condition: service_healthy
@@ -37,3 +46,4 @@ services:
 
 volumes:
   postgres_data:
+  voice_models:

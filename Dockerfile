@@ -8,7 +8,7 @@ COPY pyproject.toml .
 COPY app app
 COPY seed seed
 COPY rules rules
-RUN pip install --no-cache-dir ".[test]"
+RUN pip install --no-cache-dir ".[test,voice]"
 
 COPY alembic.ini .
 COPY alembic alembic

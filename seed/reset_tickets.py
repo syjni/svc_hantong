@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Call, CallTurn, Household, SMSLog, Ticket
 
-DEMO_PROVIDER_ID = r"^(text|test)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+DEMO_PROVIDER_ID = r"^(browser|text|test)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
 
 
 def delete_simulated_calls(db: Session, complex_id: int) -> tuple[int, int]:

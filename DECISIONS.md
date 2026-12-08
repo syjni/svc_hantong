@@ -4,6 +4,7 @@
 - 초기 로컬 구성은 FastAPI, Docker Compose, PostgreSQL 16이다. 배포 위치와 배포용 DB는 정해지면 환경변수로 연결한다.
 - 브라우저 음성 시연은 기존 로컬 Docker Compose와 PostgreSQL에서 진행한다. 서버 LLM은 OpenAI `gpt-6-luna`를 선택했으며 기존 어댑터에서 `reasoning.effort=none`으로 호출한다. 키를 설정하기 전에는 규칙 기반 모드로 동작한다.
 - 추후 Twilio 웹훅과 음성 연결에는 고정 호스트명의 Cloudflare Tunnel을 사용한다.
+- 브라우저 TTS는 Supertonic 3 F1, 속도 0.90으로 확정했다. 한국어 STT는 Deepgram Nova-3 키가 설정되면 사용하고, 키 없이 가상 음성으로 로컬 시연할 때는 Whisper를 선택할 수 있다. 브라우저는 발화가 끝난 뒤 턴 단위로 음성을 보낸다.
 - 저장소는 로컬 Git으로 시작한다. 원격 저장소 위치는 미정이다.
 - 초기 시드는 한빛마을 10세대, 공지 3건, 과거 접수 3건이다. 작업 키트의 CSV에 추가 세대가 있으면 함께 생성한다.
 - 기준 문서는 상위 폴더의 원본에서 덮어쓴다. `docs/`는 기준 문서 사본을 보관하고, 작업 기록은 루트에서 관리한다.

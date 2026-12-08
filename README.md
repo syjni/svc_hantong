@@ -43,17 +43,26 @@ docker compose run --rm -e LLM_PROVIDER=rule app pytest -q
 
 기본값은 `LLM_PROVIDER=rule`이다. 로컬 음성 시연의 서버 LLM은 OpenAI `gpt-6-luna`를 사용한다. 저장소 루트의 `.env`에 `LLM_API_KEY`를 넣고 `LLM_PROVIDER=openai`, `LLM_MODEL=gpt-6-luna`, `LLM_REASONING_EFFORT=none`을 설정한다. `docker compose up -d --wait app`으로 설정을 적용한다. API에는 현재 발화·슬롯과 최근 최대 4턴이 전송되므로 시뮬레이터에는 가상 데이터만 입력한다.
 
-## 음성 연결에 준비할 설정
+## 브라우저 음성 통화
+
+```powershell
+docker compose run --rm -T --build app alembic upgrade head
+docker compose up -d --build --wait app
+Start-Process 'http://localhost:8000/call'
+```
+
+101동 1203호 가상 통화다. **전화 걸기**를 누르고 마이크를 허용한 뒤 한통의 인사가 끝나면 말한다. **턴별 응답 지연**을 펼치면 브라우저가 감지한 발화 끝부터 F1의 첫 소리가 출력되는 시점까지의 추정치가 나온다. 브라우저 기록은 `call_turn.response_latency_ms`에 저장한다. STT와 F1 합성 시간은 별도 열에 저장한다. 첫 연결에는 모델 다운로드 시간이 추가될 수 있으며 모델은 Docker의 `voice_models` 볼륨에 보관한다.
+
+`BROWSER_STT=auto`는 Deepgram 프로젝트 키가 있으면 Nova-3를 사용하고, 키가 비어 있으면 한국어 로컬 Whisper를 사용한다. `local` 또는 `deepgram`을 지정해 고정할 수 있다. 서버는 브라우저가 감지한 발화 한 턴씩 처리한다. TTS는 CPU에서 Supertonic 3 F1을 속도 0.90으로 합성한다.
 
 | 설정 | 용도 |
 | --- | --- |
 | `LLM_API_KEY` | OpenAI 프로젝트 API 키. Luna 요청에 사용한다. |
-| `DEEPGRAM_API_KEY` | 브라우저 마이크를 연결할 때 사용하는 Deepgram 프로젝트 키. Nova-3 한국어 음성 인식에 사용한다. |
-| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | ElevenLabs를 TTS로 선택할 경우의 키와 음성 ID. 로컬 TTS를 선택하면 공급자 키 없이 합성한다. |
+| `DEEPGRAM_API_KEY` | Nova-3 한국어 브라우저 음성 인식에 사용하는 Deepgram 프로젝트 키. 로컬 Whisper 선택 시 비워 둔다. |
 | `PUBLIC_BASE_URL`, `TUNNEL_TOKEN` | 추후 Twilio 연결에 사용할 고정 HTTPS 주소와 Cloudflare Tunnel 커넥터 토큰. 토큰은 커넥터에만 제공한다. |
 | `PHONE_ACCOUNT_SID`, `PHONE_AUTH_TOKEN`, `PHONE_NUMBER` | 추후 Twilio 계정 식별자, 인증 토큰, 발신번호. |
 
-`LLM_*` 외의 음성 서비스 설정은 연동 단계에서 읽도록 연결한다. 키와 토큰은 서버의 `.env`에 보관한다.
+전화 게이트웨이와 터널 설정은 Twilio 연동 단계에서 사용한다. 키와 토큰은 서버의 `.env`에 보관한다.
 
 ## 위험 인계와 개인정보 거절
 

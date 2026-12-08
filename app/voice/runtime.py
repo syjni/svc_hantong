@@ -51,6 +51,7 @@ class CallRuntime:
         self.call_id: int | None = None
         self.saved: SavedTicket | None = None
         self.closed = False
+        self.last_reply_seq: int | None = None
         self._handoff_event: HandoffEvent | None = None
 
     def start(self) -> str:
@@ -198,6 +199,7 @@ class CallRuntime:
         state_before_save = self.dialog.state
         reply, saved = turn.text, None
         event = None
+        reply_seq = None
         handoff_target = None
         handoff_reason = None
         hazard_type = hazard.id if hazard is not None else None
@@ -263,6 +265,7 @@ class CallRuntime:
                     )
                 if reply:
                     seq += 1
+                    reply_seq = seq
                     db.add(
                         CallTurn(call_id=call.id, seq=seq, speaker="hantong", text=reply, state=log_state or self.dialog.state)
                     )
@@ -288,10 +291,12 @@ class CallRuntime:
                 reply = "접수가 잘 안 됐어요. 담당자 확인이 필요해요."
             saved = None
             event = None
+            reply_seq = None
 
         self.closed = closing
         self.saved = saved or self.saved
         self._handoff_event = event
+        self.last_reply_seq = reply_seq
         return reply
 
     def take_handoff(self) -> HandoffEvent | None:

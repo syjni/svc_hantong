@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>한통 전화</title>
+  <link rel="stylesheet" href="/call/static/call.css">
+  <script type="module" src="/call/static/call.js"></script>
+</head>
+<body>
+  <main>
+    <h1>한통 전화</h1>
+    <p id="status" role="status">101동 1203호 가상 통화</p>
+    <div class="controls">
+      <button id="start">전화 걸기</button>
+      <button id="end" disabled>끊기</button>
+    </div>
+    <p id="caption" aria-live="polite">전화가 연결되면 한통이 먼저 인사해요.</p>
+    <details id="metrics">
+      <summary>턴별 응답 지연</summary>
+      <ol id="timings"></ol>
+    </details>
+  </main>
+</body>
+</html>

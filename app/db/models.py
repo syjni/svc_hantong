@@ -106,6 +106,7 @@ class CallTurn(Base):
     stt_ms: Mapped[int | None]
     llm_first_token_ms: Mapped[int | None]
     tts_first_audio_ms: Mapped[int | None]
+    response_latency_ms: Mapped[int | None]
     created_at: Mapped[datetime | None] = mapped_column(server_default=func.now())
 
 
