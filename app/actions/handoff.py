@@ -1,4 +1,9 @@
-from app.db.models import Call
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.models import Call, CallTurn
 from app.dialog.slots import Slots
 
 REASONS = {
@@ -18,12 +23,24 @@ LABELS = {
 }
 
 
+@dataclass(frozen=True)
+class HandoffEvent:
+    id: int
+    call_id: int
+    provider_call_id: str | None
+    ticket_no: str
+    target: str
+    reason: str
+    hazard_type: str | None
+    active_call: bool
+
+
 def record_handoff(
     call: Call, reason: str, target: str, slots: Slots, household: tuple[str, str] | None,
     *, hazard: str | None = None, utterance: str | None = None,
-) -> None:
+) -> bool:
     if call.handoff_reason == "hazard" and reason != "hazard":
-        return
+        return False
 
     home = f"{household[0]}동 {household[1]}호" if household else "미확인 세대"
     details = [f"{label} {getattr(slots, key)}" for key, label in LABELS.items() if getattr(slots, key)]
@@ -38,3 +55,34 @@ def record_handoff(
     call.handoff_reason = reason
     call.transfer_target = target
     call.summary = "\n".join(lines)
+    return True
+
+
+def queue_handoff(
+    db: Session, call: Call, seq: int, *, ticket_no: str, target: str, reason: str,
+    hazard_type: str | None, active_call: bool,
+) -> HandoffEvent | None:
+    payload = {
+        "ticket_no": ticket_no,
+        "target": target,
+        "reason": reason,
+        "hazard_type": hazard_type,
+        "active_call": active_call,
+    }
+    # The caller locks the Call row before checking for an existing event.
+    previous = db.scalar(select(CallTurn.id).where(
+        CallTurn.call_id == call.id, CallTurn.tool_name == "handoff", CallTurn.tool_payload == payload,
+    ))
+    if previous is not None:
+        return None
+
+    event = CallTurn(
+        call_id=call.id, seq=seq, speaker="system", state="HANDOFF",
+        tool_name="handoff", tool_payload=payload,
+    )
+    db.add(event)
+    db.flush()
+    return HandoffEvent(
+        id=event.id, call_id=call.id, provider_call_id=call.provider_call_id,
+        ticket_no=ticket_no, target=target, reason=reason, hazard_type=hazard_type, active_call=active_call,
+    )

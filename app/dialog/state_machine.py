@@ -113,7 +113,7 @@ class Dialog:
 
     def safety_handoff(self, message: str) -> Turn:
         self.state = DialogState.SAFETY
-        return Turn(message, SaveRequest(agreed=False, handoff_reason="hazard", target="agent"))
+        return Turn(message, SaveRequest(agreed=False, handoff_reason="hazard", target="office"))
 
     @property
     def checking_water_near_electricity(self) -> bool:

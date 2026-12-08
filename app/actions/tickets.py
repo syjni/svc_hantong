@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,7 @@ class SavedTicket:
 
 def save_ticket(
     session: Session, call: Call, issue_seq: int, slots: Slots, *, agreed: bool, received_at: datetime,
+    hazard_type: str | None = None,
 ) -> SavedTicket:
     key = f"{call.id}:{issue_seq}"
     missing = slots.missing_fields()
@@ -33,6 +34,12 @@ def save_ticket(
 
     while True:
         if row := session.execute(existing).one_or_none():
+            if hazard_type is not None:
+                session.execute(
+                    update(Ticket)
+                    .where(Ticket.idempotency_key == key, Ticket.urgent.is_(False))
+                    .values(urgent=True, hazard_type=hazard_type)
+                )
             return SavedTicket(*row, reused=True)
         # Use the ticket sequence for normal receipts. Retry if that number belongs
         # to a seeded historical ticket, without overwriting it or an earlier save.
@@ -50,6 +57,8 @@ def save_ticket(
                 needs_site_check=slots.hazard_nearby == "모르겠다",
                 missing_fields=missing,
                 status=status,
+                urgent=hazard_type is not None,
+                hazard_type=hazard_type,
                 received_at=received_at,
                 due_date=due_date(received_at),
                 idempotency_key=key,

@@ -97,6 +97,7 @@ def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(ses
         assert record.severity == "가끔 한 방울씩"
         assert record.hazard_nearby == "없음"
         assert record.missing_fields == []
+        assert record.urgent is False and record.hazard_type is None
         assert record.due_date == date(2026, 12, 23)
         assert record.idempotency_key == f"{runtime.call_id}:1"
         turns = db.scalars(
@@ -178,12 +179,14 @@ def test_risk_check_sees_raw_text_before_redaction_and_bypasses_adapter(sessions
     result, lines = play(runtime, ("물이 새요", f"부엌이에요. 가스 냄새도 나요. 주민번호는 {fake_number}예요."))
     assert adapter.states == [DialogState.INTENT]
     assert result.status == "NEEDS_INFO"
-    assert "가스 공급업체에 연락해 주세요." in lines[-1]
-    assert lines[-1].endswith("상담원에게 확인 요청을 남겼어요.")
+    assert lines[-1] == (
+        "한통: 지금 바로 가스 밸브를 잠그고, 창문을 열어 주세요. 전기 스위치는 만지지 마세요. "
+        "위험하면 집 밖으로 나가 119에 전화하세요. 지금 관리사무소로 연결해 드릴게요."
+    )
     with sessions() as db:
         call = db.get(Call, runtime.call_id)
         assert call.handoff_reason == "hazard"
-        assert call.transfer_target == "agent"
+        assert call.transfer_target == "office"
         assert call.transfer_result is None
         assert "위험 표현 (가스)" in call.summary and "[숫자 가림]" in call.summary
         assert "증상 물이 새요" in call.summary
@@ -196,6 +199,7 @@ def test_risk_check_sees_raw_text_before_redaction_and_bypasses_adapter(sessions
         saved = db.scalars(select(Ticket).where(Ticket.call_id == call.id)).one()
         assert saved.symptom == "물이 새요"
         assert saved.status == "NEEDS_INFO"
+        assert saved.urgent is True and saved.hazard_type == "gas_leak"
 
 
 def test_other_household_request_refuses_without_model_or_ticket(sessions):
@@ -256,19 +260,78 @@ def test_unresolved_danger_at_disconnect_is_recorded_without_saying_it_was_safe(
     with sessions() as db:
         call = db.get(Call, runtime.call_id)
         assert call.handoff_reason == "hazard"
+        assert call.transfer_target == "office"
         assert call.ended_at == NOW
+        stored = db.scalars(select(Ticket).where(Ticket.call_id == call.id)).one()
+        assert stored.urgent is True and stored.hazard_type == "gas_leak"
+        event = db.scalars(select(CallTurn).where(CallTurn.call_id == call.id, CallTurn.tool_name == "handoff")).one()
+        assert event.tool_payload["active_call"] is False
 
 
 def test_risk_after_agreement_does_not_announce_a_receipt_again(sessions):
     runtime = new_call(sessions)
     result, lines = play(runtime, (*DEMO_UTTERANCES, "부엌에서 가스 냄새가 나요."))
     assert result.status == "RECEIVED"
-    assert "상담원에게 확인 요청을 남겼어요." in lines[-1]
+    assert lines[-1].endswith("지금 관리사무소로 연결해 드릴게요.")
     assert "접수번호" not in lines[-1]
     with sessions() as db:
-        assert len(db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).all()) == 1
+        stored = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
+        assert stored.status == "RECEIVED"
+        assert stored.urgent is True and stored.hazard_type == "gas_leak"
         call = db.get(Call, runtime.call_id)
-        assert (call.handoff_reason, call.transfer_target) == ("hazard", "agent")
+        assert (call.handoff_reason, call.transfer_target) == ("hazard", "office")
+
+
+def test_handoff_event_is_committed_and_dispatched_once_after_the_announcement(sessions):
+    runtime = new_call(sessions)
+    turns = iter(("가스 냄새가 나요.", "가스 냄새가 나요."))
+    lines, dispatched = [], []
+
+    class RecordingChannel(TextChannel):
+        def handoff(self, event):
+            assert lines[-1].endswith("지금 관리사무소로 연결해 드릴게요.")
+            with sessions() as db:
+                stored = db.get(CallTurn, event.id)
+                assert stored.tool_name == "handoff"
+                assert stored.tool_payload == {
+                    "ticket_no": event.ticket_no,
+                    "target": "office",
+                    "reason": "hazard",
+                    "hazard_type": "gas_leak",
+                    "active_call": True,
+                }
+            dispatched.append(event)
+
+    result = run_call(RecordingChannel(lambda: next(turns, None), lines.append), runtime)
+    assert result.status == "NEEDS_INFO"
+    [event] = dispatched
+    assert event.active_call and event.target == "office"
+    assert event.provider_call_id == runtime.provider_call_id
+    with sessions() as db:
+        rows = db.scalars(select(CallTurn).where(
+            CallTurn.call_id == runtime.call_id, CallTurn.tool_name == "handoff"
+        )).all()
+        assert len(rows) == 1
+        assert db.get(Call, runtime.call_id).transfer_result is None
+
+
+@pytest.mark.parametrize(
+    ("utterance", "kind", "first_sentence"),
+    [
+        ("콘센트에서 스파크가 튀어요.", "electric", "전기 설비에서 떨어져 주세요."),
+        ("콘센트에 물이 닿아요.", "water_electric", "물이 고인 곳에서 떨어져 주세요."),
+        ("현관에 연기가 나요.", "fire_smoke", "연기를 피해 안전한 곳으로 이동하세요."),
+    ],
+)
+def test_each_other_hazard_speaks_briefly_then_requests_office_handoff(sessions, utterance, kind, first_sentence):
+    runtime = new_call(sessions)
+    result, lines = play(runtime, (utterance,))
+    assert result.status == "NEEDS_INFO"
+    assert lines[-1].startswith(f"한통: {first_sentence} ")
+    assert lines[-1].endswith("119에 전화하세요. 지금 관리사무소로 연결해 드릴게요.")
+    with sessions() as db:
+        ticket = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
+        assert ticket.urgent is True and ticket.hazard_type == kind
 
 
 def test_verified_safety_denial_resumes_the_original_as_request(sessions):

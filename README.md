@@ -50,7 +50,9 @@ docker compose run --rm -e LLM_PROVIDER=rule app python -m app.voice.text_simula
 docker compose run --rm -e LLM_PROVIDER=rule app python -m app.voice.text_simulator --guard-demo privacy
 ```
 
-위험 표현은 원문에서 먼저 검사한다. 안전 안내와 함께 상담원 인계 요청을 DB에 남긴다. 다른 세대 정보는 조회 없이 거절하고 민감 번호는 기록 전에 가린다. 텍스트 모드에서는 전화 연결이나 문자를 보내지 않는다. 안전 문구는 시연용이다. [한국가스안전공사](https://www.kgs.or.kr/kgs/abad/view.do) · [국민안전24 전기·가스](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=electircGasAccident&menuSn=4) · [국민안전24 화재](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=fires&menuSn=4)
+위험 표현은 원문에서 먼저 검사한다. 안전 안내 후 관리사무소 연결을 안내하고, `call_turn`에 `handoff` 이벤트를 남긴다. 채널은 응답을 보낸 뒤 저장된 인계 이벤트를 받는다. 텍스트 모드에서는 전화 연결이나 문자를 보내지 않는다. 위험 접수는 `ticket.urgent`와 `ticket.hazard_type`에 저장된다. 기존 로컬 DB는 `docker compose run --rm app alembic upgrade head`로 갱신한다.
+
+다른 세대 정보는 조회 없이 거절하고 민감 번호는 기록 전에 가린다. 안전 문구는 시연용이다. [한국가스안전공사](https://www.kgs.or.kr/kgs/abad/view.do) · [국민안전24 전기·가스](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=electircGasAccident&menuSn=4) · [국민안전24 화재](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=fires&menuSn=4)
 
 ## 기준 문서 동기화
 

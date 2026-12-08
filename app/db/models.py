@@ -116,6 +116,7 @@ class Ticket(Base):
             "status IN ('RECEIVED', 'NEEDS_INFO', 'SCHEDULED', 'DONE')",
             name="ck_ticket_status",
         ),
+        CheckConstraint("urgent = (hazard_type IS NOT NULL)", name="ck_ticket_urgent_hazard_type"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -138,6 +139,8 @@ class Ticket(Base):
     visit_preference: Mapped[str | None]
     family_sms_consent: Mapped[bool | None] = mapped_column(server_default=text("false"))
     status: Mapped[str | None] = mapped_column(server_default=text("'RECEIVED'"))
+    urgent: Mapped[bool] = mapped_column(server_default=text("false"))
+    hazard_type: Mapped[str | None]
     received_at: Mapped[datetime | None] = mapped_column(server_default=func.now())
     due_date: Mapped[date]
     visit_at: Mapped[datetime | None]

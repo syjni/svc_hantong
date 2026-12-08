@@ -6,13 +6,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.actions.handoff import record_handoff
+from app.actions.handoff import HandoffEvent, queue_handoff, record_handoff
 from app.actions.tickets import SavedTicket, save_ticket
 from app.db.models import Call, CallTurn, Household
 from app.dialog.state_machine import CONFIRMED, REJECTED, Dialog, SaveRequest, Turn
 from app.dialog.templates import receipt_confirmation
 from app.llm.contracts import DialogState
-from app.safety.hazards import WATER_CONTACT, HazardGate, RiskAction
+from app.safety.hazards import WATER_CONTACT, HazardGate, HazardRule, RiskAction
 from app.safety.privacy import PrivacyDecision, inspect_privacy
 from app.voice.channels import CallChannel
 
@@ -39,6 +39,7 @@ class CallRuntime:
         self.call_id: int | None = None
         self.saved: SavedTicket | None = None
         self.closed = False
+        self._handoff_event: HandoffEvent | None = None
 
     def start(self) -> str:
         if self.call_id is not None:
@@ -86,7 +87,7 @@ class CallRuntime:
                 hazard_utterance = f"{self._deferred.text} / {text}"
             self._deferred = None
             self._office_offered = False
-            hazard = risk.rule.category
+            hazard = risk.rule
             decision = self.dialog.safety_handoff(risk.rule.message)
         elif risk and risk.action == RiskAction.CONFIRM:
             self._deferred = private
@@ -115,8 +116,8 @@ class CallRuntime:
             turn = self.dialog.finish()
             if self.hazards.pending is not None:
                 self._apply(
-                    Turn(save=SaveRequest(agreed=False, handoff_reason="hazard", target="agent")),
-                    hazard=self.hazards.pending.category,
+                    Turn(save=SaveRequest(agreed=False, handoff_reason="hazard", target="office")),
+                    hazard=self.hazards.pending,
                     hazard_utterance=self._deferred.text if self._deferred is not None else None,
                 )
             else:
@@ -134,34 +135,47 @@ class CallRuntime:
 
     def _apply(
         self, turn: Turn, resident_text: str | None = None, *, log_state: str | None = None,
-        hazard: str | None = None, hazard_utterance: str | None = None,
+        hazard: HazardRule | None = None, hazard_utterance: str | None = None,
     ) -> str:
         if self.call_id is None:
             raise RuntimeError("Start the call before applying a turn")
         closing = self.dialog.state == DialogState.CLOSING
         state_before_save = self.dialog.state
         reply, saved = turn.text, None
+        event = None
+        handoff_target = None
+        handoff_reason = None
+        hazard_type = hazard.id if hazard is not None else None
         try:
             with self.sessions.begin() as db:
                 call = db.scalars(select(Call).where(Call.id == self.call_id).with_for_update()).one()
                 if turn.save is not None:
                     saved = save_ticket(
                         db, call, 1, self.dialog.slots, agreed=turn.save.agreed, received_at=self.now(),
+                        hazard_type=hazard_type,
                     )
                     received = saved.status == "RECEIVED"
                     if turn.save.target and turn.save.handoff_reason:
-                        record_handoff(
+                        recorded = record_handoff(
                             call, turn.save.handoff_reason, turn.save.target, self.dialog.slots,
-                            self.verified_home, hazard=hazard, utterance=hazard_utterance or resident_text,
+                            self.verified_home, hazard=hazard.category if hazard else None,
+                            utterance=hazard_utterance or resident_text,
                         )
+                        if recorded:
+                            handoff_target, handoff_reason = turn.save.target, turn.save.handoff_reason
                     elif not saved.reused:
                         call.outcome = "ticket" if received else "handoff"
                         call.handoff_reason = None if received else turn.save.handoff_reason
                     if not closing:
                         if turn.save.target:
                             self.dialog.state = DialogState.HANDOFF
-                            target = "상담원에게" if turn.save.target == "agent" else "관리사무소에"
-                            handoff = f"{target} 확인 요청을 남겼어요."
+                            if hazard is not None:
+                                handoff = "지금 관리사무소로 연결해 드릴게요."
+                            elif handoff_target:
+                                target = "상담원에게" if handoff_target == "agent" else "관리사무소에"
+                                handoff = f"{target} 확인 요청을 남겼어요."
+                            else:
+                                handoff = "이미 위험 상황에 대한 연결 요청을 남겼어요."
                             reply = f"{reply} {handoff}" if reply else handoff
                         elif received:
                             self.dialog.state = DialogState.AS_SAVED
@@ -180,8 +194,14 @@ class CallRuntime:
                         CallTurn(call_id=call.id, seq=seq, speaker="resident", text=resident_text, state=log_state or state_before_save)
                     )
                 if reply:
+                    seq += 1
                     db.add(
-                        CallTurn(call_id=call.id, seq=seq + 1, speaker="hantong", text=reply, state=log_state or self.dialog.state)
+                        CallTurn(call_id=call.id, seq=seq, speaker="hantong", text=reply, state=log_state or self.dialog.state)
+                    )
+                if saved and handoff_target and handoff_reason:
+                    event = queue_handoff(
+                        db, call, seq + 1, ticket_no=saved.ticket_no, target=handoff_target,
+                        reason=handoff_reason, hazard_type=hazard_type, active_call=not closing,
                     )
         except SQLAlchemyError:
             if turn.save is None:
@@ -192,10 +212,16 @@ class CallRuntime:
             else:
                 reply = "접수가 잘 안 됐어요. 담당자 확인이 필요해요."
             saved = None
+            event = None
 
         self.closed = closing
         self.saved = saved or self.saved
+        self._handoff_event = event
         return reply
+
+    def take_handoff(self) -> HandoffEvent | None:
+        event, self._handoff_event = self._handoff_event, None
+        return event
 
 
 def run_call(channel: CallChannel, runtime: CallRuntime) -> SavedTicket | None:
@@ -206,6 +232,9 @@ def run_call(channel: CallChannel, runtime: CallRuntime) -> SavedTicket | None:
             response = runtime.receive(utterance)
             if response:
                 channel.send(response)
+            event = runtime.take_handoff()
+            if event is not None and event.active_call:
+                channel.handoff(event)
     finally:
         runtime.finish()
     return runtime.saved
