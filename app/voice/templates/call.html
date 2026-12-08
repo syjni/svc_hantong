@@ -16,6 +16,13 @@
       <button id="end" disabled>끊기</button>
     </div>
     <p id="caption" aria-live="polite">전화가 연결되면 한통이 먼저 인사해요.</p>
+    <fieldset id="keypad" hidden>
+      <legend>접수 내용 확인</legend>
+      <div class="keys">
+        <button type="button" data-digit="1" disabled><strong>1</strong> 맞아요</button>
+        <button type="button" data-digit="2" disabled><strong>2</strong> 고칠게요</button>
+      </div>
+    </fieldset>
     <details id="metrics">
       <summary>턴별 응답 지연</summary>
       <p id="engine"></p>

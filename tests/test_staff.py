@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.actions.deadline import KST
-from app.db.models import Call, Complex, Household, Notice, Ticket
+from app.db.models import Call, Complex, Household, Notice, NoticeSMS, SMSLog, Ticket
 from app.db.session import get_engine
 from app.main import app
 from app.staff.tickets import staff_db
@@ -77,6 +77,54 @@ def test_staff_password_and_form_protection(sessions):
     asyncio.run(scenario())
 
 
+def test_notice_checkbox_sends_one_mock_message_to_consented_building(sessions, monkeypatch):
+    monkeypatch.setenv("SMS_PROVIDER", "twilio")
+    marker = f"소독 안내 {uuid4().hex[:6]}"
+    with sessions.begin() as db:
+        complex_id = db.scalar(select(Complex.id).where(Complex.kapt_code == "HANTONG-DEMO"))
+        if complex_id is None:
+            complex_ = Complex(name="한빛마을", office_phone="010-0000-0000", kapt_code="HANTONG-DEMO")
+            db.add(complex_)
+            db.flush()
+            complex_id = complex_.id
+        homes = [
+            Household(complex_id=complex_id, building=building, unit=uuid4().hex,
+                      mobile_phone="010-0000-0000", notice_sms_consent=consent)
+            for building, consent in [("105", True), ("105", False), ("104", True)]
+        ]
+        db.add_all(homes)
+        db.flush()
+        recipient_id = homes[0].id
+
+    async def scenario():
+        async with client() as http:
+            await signin(http)
+            page = await http.get("/staff/notices")
+            assert "입주민에게 알림" in page.text
+            data = {
+                "csrf": csrf(page), "title": marker, "body": "정기 소독을 합니다.",
+                "topic": "소독", "building": "105", "is_active": "true",
+                "starts_at": "2026-12-10T10:00", "notify_residents": "true",
+            }
+            created = await http.post("/staff/notices", data=data, follow_redirects=True)
+            assert created.status_code == 200
+            assert "보낸 문자 · 모의 1세대" in created.text
+            with sessions() as db:
+                notice_id = db.scalar(select(Notice.id).where(Notice.title == marker))
+                sent = db.scalars(select(NoticeSMS).where(NoticeSMS.notice_id == notice_id)).one()
+                assert sent.household_id == recipient_id and sent.status == "SIMULATED"
+                assert sent.body.startswith(f"[한빛마을] 105동 {marker}\n12월 10일(목) 오전 10시")
+                assert "관리사무소" in sent.body
+                print(f"보낸 문자 · 모의 1세대\n{sent.body}")
+            edited = await http.post(
+                f"/staff/notices/{notice_id}", data={**data, "csrf": csrf(created)}, follow_redirects=True,
+            )
+            assert edited.status_code == 200
+            with sessions() as db:
+                assert db.scalars(select(NoticeSMS).where(NoticeSMS.notice_id == notice_id)).one().household_id == recipient_id
+    asyncio.run(scenario())
+
+
 def test_urgent_rows_precede_needs_info_and_received(sessions):
     with sessions.begin() as db:
         ordinary = make_ticket(db, "RECEIVED")
@@ -128,10 +176,11 @@ def test_staff_visit_persists_kst_and_is_available_for_the_household(sessions):
         complex_ = Complex(name="일정 검증 단지", office_phone="010-0000-0000")
         db.add(complex_)
         db.flush()
-        home = Household(complex_id=complex_.id, building="101", unit="1203")
+        home = Household(complex_id=complex_.id, building="101", unit="1203", mobile_phone="010-0000-1250")
         db.add(home)
         db.flush()
         ticket = make_ticket(db, "RECEIVED", household_id=home.id, location="주방")
+        ticket.ticket_no = f"TEST-VISIT-{ticket.id}"
         ticket_id, household_id = ticket.id, home.id
     path = f"/staff/tickets/{ticket_id}"
 
@@ -147,6 +196,11 @@ def test_staff_visit_persists_kst_and_is_available_for_the_household(sessions):
             completed = await http.post(path, data=data, follow_redirects=True)
             assert completed.status_code == 200
             assert "방문 일정을 저장했어요." in completed.text and 'value="14:00"' in completed.text
+            assert "보낸 문자" in completed.text and "모의 발송" in completed.text
+            assert "12월 12일(토) 오후 2시" in completed.text
+            assert f"접수번호 {ticket_id}" in completed.text
+            assert "관리사무소 010-0000-0000" in completed.text
+            assert (await http.post(path, data=data)).status_code == 303
             listing = await http.get("/staff/tickets")
             assert "12.12 14:00" in listing.text
             blocked = await http.post(path, data={**data, "visit_time": "15:00", "csrf": "wrong-token"})
@@ -157,6 +211,8 @@ def test_staff_visit_persists_kst_and_is_available_for_the_household(sessions):
         scheduled = db.scalars(select(Ticket).where(Ticket.household_id == household_id, Ticket.status == "SCHEDULED")).one()
         assert scheduled.id == ticket_id
         assert scheduled.visit_at.astimezone(KST) == datetime(2026, 12, 12, 14, 0, tzinfo=KST)
+        sms = db.scalars(select(SMSLog).where(SMSLog.ticket_id == scheduled.id)).one()
+        assert sms.kind == "visit" and sms.status == "SIMULATED" and sms.to_number == "010-0000-1250"
 
 
 def test_create_and_edit_notice_records_freshness_and_preserves_scope(sessions):

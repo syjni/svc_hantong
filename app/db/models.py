@@ -58,6 +58,17 @@ class Notice(Base):
     is_active: Mapped[bool | None] = mapped_column(server_default=text("true"))
 
 
+class NoticeSMS(Base):
+    __tablename__ = "notice_sms"
+
+    notice_id: Mapped[int] = mapped_column(ForeignKey("notice.id", ondelete="CASCADE"), primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("household.id", ondelete="CASCADE"), primary_key=True)
+    body: Mapped[str]
+    status: Mapped[str]
+    sent_at: Mapped[datetime]
+    provider_id: Mapped[str | None]
+
+
 class Fee(Base):
     __tablename__ = "fee"
     __table_args__ = (UniqueConstraint("household_id", "bill_month"),)
@@ -109,6 +120,7 @@ class CallTurn(Base):
     response_latency_ms: Mapped[int | None]
     response_content_ms: Mapped[int | None]
     dialog_ms: Mapped[int | None]
+    llm_called: Mapped[bool | None]
     endpointing_ms: Mapped[int | None]
     created_at: Mapped[datetime | None] = mapped_column(server_default=func.now())
 
@@ -140,6 +152,7 @@ class Ticket(Base):
     missing_fields: Mapped[list[str] | None] = mapped_column(
         ARRAY(Text), server_default=text("'{}'")
     )
+    unverified_slots: Mapped[dict[str, str] | None] = mapped_column(JSONB)
     visit_preference: Mapped[str | None]
     family_sms_consent: Mapped[bool | None] = mapped_column(server_default=text("false"))
     status: Mapped[str | None] = mapped_column(server_default=text("'RECEIVED'"))

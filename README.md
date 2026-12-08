@@ -41,7 +41,9 @@ docker compose run --rm -e LLM_PROVIDER=rule app pytest -q
 
 직접 입력할 때는 `--demo`를 빼고 실행한다. `/종료`를 입력하거나 입력을 끝내면 통화가 종료된다. 동의 전 진행 중이던 접수는 `NEEDS_INFO`로 남는다.
 
-기본값은 `LLM_PROVIDER=rule`이다. 로컬 음성 시연의 서버 LLM은 OpenAI `gpt-6-luna`를 사용한다. 저장소 루트의 `.env`에 `LLM_API_KEY`를 넣고 `LLM_PROVIDER=openai`, `LLM_MODEL=gpt-6-luna`, `LLM_REASONING_EFFORT=none`을 설정한다. `docker compose up -d --wait app`으로 설정을 적용한다. API에는 현재 발화·슬롯과 최근 최대 4턴이 전송되므로 시뮬레이터에는 가상 데이터만 입력한다.
+기본값은 `LLM_PROVIDER=rule`이다. 규칙으로 해석하기 어려운 턴에 OpenAI `gpt-6-luna`를 쓰려면 저장소 루트의 `.env`에 `LLM_API_KEY`를 넣고 `LLM_PROVIDER=openai`, `LLM_MODEL=gpt-6-luna`, `LLM_REASONING_EFFORT=none`을 설정한다. `docker compose up -d --build --wait app`으로 적용한다. API에는 현재 발화·슬롯과 최근 최대 4턴이 전송되므로 시뮬레이터에는 가상 데이터만 입력한다. Luna가 필요한 턴에는 한 번 호출해 보정 문장과 상태별 의도·슬롯을 받는다. 원문을 먼저 검사하고 보정 문장도 슬롯 반영 전에 위험·개인정보 검사를 거친다.
+
+같은 슬롯을 두 차례 물어도 확인할 수 없으면 마지막 답변을 미확인 발화로 저장할 준비를 하고 다음 슬롯을 묻는다. 최종 접수는 `NEEDS_INFO`로 저장한다. 담당자 화면의 접수 상세에서 슬롯별 원문을 볼 수 있다.
 
 ## 브라우저 음성 통화
 
@@ -52,13 +54,19 @@ docker compose up -d --build --wait app
 Start-Process 'http://localhost:8000/call'
 ```
 
-101동 1203호 가상 통화다. **전화 걸기**를 누르고 마이크를 허용한 뒤 한통의 인사가 끝나면 말한다. 고정 안내와 위험 문구는 사전 합성한 F1 음성을 쓴다. 가변 응답은 문장별로 합성하고 먼저 준비된 오디오부터 보낸다. 모델과 고정 음성은 Docker의 `voice_models` 볼륨에 보관한다.
+101동 1203호 가상 통화다. **전화 걸기**를 누르고 마이크를 허용한 뒤 한통의 인사가 끝나면 말한다. 고정 안내와 위험 문구는 사전 합성한 F1 음성을 쓴다. 되읽기 첫 문장은 필요한 정보가 모이면 먼저 합성하고, “확인할게요.”와 이어서 한 오디오로 재생한다. 정정으로 내용이 바뀌면 새 문장을 합성한다. 모델과 고정 음성은 Docker의 `voice_models` 볼륨에 보관한다.
 
-`BROWSER_STT=deepgram`과 `DEEPGRAM_API_KEY`를 설정하면 브라우저 PCM을 Nova-3로 스트리밍한다. `auto`는 키가 있으면 Deepgram을 선택하고 키가 비어 있으면 로컬 Whisper를 사용한다. `BROWSER_ENDPOINTING_MS`는 기본 900ms다. 브라우저는 발화 뒤 이 기준보다 350ms 더 긴 무음을 감지하면 제공사에 최종 인식을 요청한다. TTS는 CPU에서 Supertonic 3 F1을 속도 0.90으로 합성한다.
+`BROWSER_STT=deepgram`과 `DEEPGRAM_API_KEY`를 설정하면 브라우저 PCM을 Nova-3로 스트리밍한다. `auto`는 키가 있으면 Deepgram을 선택하고 키가 비어 있으면 로컬 Whisper를 사용한다. `BROWSER_ENDPOINTING_MS`는 기본 900ms다. 브라우저는 발화 뒤 이 기준보다 350ms 더 긴 무음을 감지하면 제공사에 최종 인식을 요청한다. “어… 그…”처럼 머뭇거리거나 “욕실인데…”처럼 문장이 덜 끝나면 650ms 더 기다린다. 그 안에 이어 말하면 두 부분을 한 턴으로 처리한다. 머뭇거리는 말만 남으면 “네, 천천히 말씀하세요.”라고 안내하고 계속 듣는다. Nova-3에서는 음성 재개를 감지하는 `SpeechStarted` 이벤트도 사용한다. [Deepgram Speech Started](https://developers.deepgram.com/docs/speech-started)
 
-**턴별 응답 지연**에는 말 끝부터 안내의 첫 소리까지와 본답 첫 소리까지를 따로 표시한다. STT는 말 끝부터 최종 인식 수신까지, 상태기계/LLM은 최종 인식부터 검증된 응답까지, TTS 첫 바이트는 본답 첫 문장의 캐시 조회 또는 합성 후 전송까지를 기록한다. 말 끝은 브라우저가 마이크 신호로 추정한다. 응답별로 적용한 `endpointing_ms`와 구간별 시간은 `call_turn`에 남는다.
+Supertonic 3 F1 기본 속도는 0.90이다. “다시 말해 주세요”, “뭐라고요?”, “못 알아들었어요”에는 직전 안내를 줄여 0.75로 다시 읽는다. 두 번째 요청부터 핵심만 읽는다. 되읽기에는 음성으로 답하거나 화면에 표시되는 **1 맞아요**와 **2 고칠게요** 버튼을 누른다. 2를 누르면 정정을 받고 새로 확인한다. 채널은 숫자 입력을 `Dtmf` 이벤트로 전달한다.
 
-실제 마이크에서는 첫 통화의 첫 말을 “물이 새요”로 시작해 위치 응답, 전기 설비 응답, “아니요, 욕실 말고 주방이에요”, “네, 맞아요”, “이만 끊을게요”까지 6턴을 읽는다. 새 통화에서 “물 새요”도 말해 첫 위치 질문이 나오는지 확인한다. 특히 위치와 시작 시점 사이에 잠깐 쉬어 한 응답으로 처리하는지 확인한다.
+“사람이랑 통화할래요” 또는 “관리사무소 바꿔 줘”라고 말하면 바로 인계를 요청한다. 접수 중이었다면 확인된 내용을 `NEEDS_INFO`로 남긴다. 로컬 데모는 인계 안내를 재생하고 인계 이벤트를 저장한다. 전화 연결은 추후 Twilio 연동에서 처리한다.
+
+Nova-3는 `물이 새요`, `누수`, `욕실`, `주방`, `베란다`, `천장`을 포함한 보강어를 사용한다. `물이세요`, `무리 새요`는 해석 전에 `물이 새요`로 보정하고 통화 기록에는 인식 원문을 남긴다. 되읽기 중 “욕실 말고 주방”, “아니 주방”, “주방이에요, 주방”처럼 위치가 명확한 정정은 규칙으로 처리한다. Luna가 필요한 턴은 미리 합성한 “잠깐만요.”를 호출 직전에 재생한다.
+
+**턴별 응답 지연**에는 말 끝부터 안내의 첫 소리까지와 본답 첫 소리까지를 따로 표시한다. STT는 말 끝부터 최종 인식 수신까지, 상태기계/LLM은 최종 인식부터 검증된 응답까지, TTS 첫 바이트는 본답 첫 문장의 캐시 조회 또는 합성 후 전송까지를 기록한다. 말 끝은 브라우저가 마이크 신호로 추정한다. 각 응답의 LLM 호출 여부, 말 끝 기준과 구간별 시간은 `call_turn`에 남는다.
+
+실제 마이크에서는 첫 통화의 첫 말을 “물이 새요”로 시작해 위치 응답, 전기 설비 응답, “아니요, 욕실 말고 주방이에요”, “네, 맞아요”까지 읽는다. “더 도와드릴 일 있으세요?” 직후에는 “없습니다”라고 답해 인사 후 자동으로 끊기는지 확인한다. 새 통화에서 “물 새요”도 말해 첫 위치 질문이 나오는지 확인한다. 특히 위치와 시작 시점 사이에 잠깐 쉬어 한 응답으로 처리하는지 확인한다.
 
 | 설정 | 용도 |
 | --- | --- |
@@ -68,6 +76,21 @@ Start-Process 'http://localhost:8000/call'
 | `PHONE_ACCOUNT_SID`, `PHONE_AUTH_TOKEN`, `PHONE_NUMBER` | 추후 Twilio 계정 식별자, 인증 토큰, 발신번호. |
 
 전화 게이트웨이와 터널 설정은 Twilio 연동 단계에서 사용한다. 키와 토큰은 서버의 `.env`에 보관한다.
+
+## STT 오입력 CSV 평가
+
+작업 키트의 `templates/stt_errors.csv` 예시를 평가한다. 친구 데이터가 준비되면 폴더 경로와 마지막 CSV 파일명만 바꾼다.
+
+```powershell
+$cases = (Resolve-Path -LiteralPath '..\데이터작업키트\templates').Path
+docker compose run --rm -T --volume "${cases}:/stt-input:ro" app python -m app.voice.stt_csv /stt-input/stt_errors.csv
+```
+
+`--provider all`을 붙이면 같은 CSV로 규칙 단독, OpenAI 단독, 운영 모드인 규칙 우선과 OpenAI 보조를 비교한다. `--provider both`는 두 단독 모드를 비교한다. `--provider openai`와 `--provider hybrid`로 한 모드만 선택할 수 있다. OpenAI 모델을 평가하려면 API 키와 모델을 설정한다.
+
+`stt_text`를 발신 세대가 확인되지 않은 통화의 첫 발화로 전달해 의도, 기대 슬롯, 위험 감지, 첫 행동을 각각 채점한다. 위험 확인 질문이 나온 위험 후보는 위험 감지에 포함한다. 첫 행동은 CSV의 기대값과 비교한다. 안전·개인정보 검사에서 바로 응답한 행의 의도는 제외한다. 복합 유형은 각 유형에서 세고 전체에서는 한 번만 센다. `stt_text`가 비어 있으면 미평가로 표시한다. 날짜 슬롯 비교 기준일을 바꾸려면 `--reference-date YYYY-MM-DD`를 붙인다. 평가 중 접수는 저장하지 않는다.
+
+동·호 숫자, 위치, 정도와 증상의 같은 뜻 표현은 정규화해 비교한다. STT와 통화 맥락에서 확인할 수 없는 슬롯은 `expected_slots`에서 생략하고, 되묻기가 필요하면 `expected_action`에 `ask_clarify`를 기록한다. `{}`는 채점할 슬롯이 없는 행이다.
 
 ## 위험 인계와 개인정보 거절
 
@@ -91,7 +114,9 @@ Start-Process 'http://127.0.0.1:8000/staff/tickets'
 
 - 접수 목록은 긴급, 확인 필요, 접수, 방문 예정, 처리 완료 순으로 보여 준다. 같은 우선순위에서는 처리 기한이 가까운 건을 먼저 보여 준다.
 - 접수 상세에서 한국 시간으로 방문 날짜와 시간을 저장하면 상태가 `SCHEDULED`로 바뀌고 `ticket.visit_at`에 일정이 남는다. 재전화 조회에서 읽을 일정 필드다.
+- 상세의 **보낸 문자**에는 접수 문자와 방문 일정 문구가 표시된다. 촬영용 `SMS_PROVIDER=mock`은 문자마다 **모의 발송** 상태를 남긴다.
 - 공지 관리에서 가상 단지 공지를 등록하거나 수정한다. 변경된 공지와 갱신 시각은 DB에 바로 저장된다.
+- **새 공지**에서 **입주민에게 알림**을 선택하면 대상 동의 문자 수신 동의 세대에 모의 문자가 기록된다. 해당 공지의 **보낸 문자**에 세대 수와 문구가 표시된다. 화면 시연용으로 101동 1203호 가상 시드 세대가 동의 상태다.
 - 긴급 접수에는 접수 후 경과 분과 인계 상태를 표시한다. 상세에서는 위험 유형과 가상 연락처를 확인할 수 있다. `전화하기`는 기기의 전화 앱을 여는 링크다.
 
 ## 재전화와 공지 안내
@@ -102,7 +127,26 @@ docker compose run --rm -T -e LLM_PROVIDER=rule app python -m app.voice.text_sim
 
 시뮬레이터의 기본 가상 발신번호는 101동 1203호의 `010-0000-1203`이다. 촬영 대본의 주방 누수 일정을 듣고 싶으면 먼저 `--demo`로 접수하고, 담당자 상세에서 12월 12일 14:00으로 저장한다. 공지에는 갱신 시각을 한국 시간으로 읽어 주고, 해당 공지가 없거나 `.env`의 `NOTICE_STALE_HOURS`(기본 24시간)를 넘기면 관리사무소 연결을 제안한다. 입주민이 동의하면 연결 요청을 기록한다.
 
-## 촬영용 접수 초기화
+## 촬영용 전체 데모
+
+`.env`의 `SMS_PROVIDER`는 `mock`을 쓴다. `STAFF_PASSWORD`와 기존 브라우저 음성 설정을 적용하고, 필요한 경우 촬영 전에 예시 접수를 초기화한다.
+
+```powershell
+docker compose up -d --build --wait app
+docker compose run --rm -T app python -m seed --reset-demo-tickets
+docker compose exec -T app python -m app.voice.video_demo --visit 2026-12-12T14:00
+```
+
+데모는 합성한 입주민 음성을 브라우저 통화의 WebSocket에 보내고, 담당자 화면의 일정 저장 폼을 제출한 뒤 다시 전화를 건다. 한 접수의 `RECEIVED` 저장, 모의 접수 문자, 일정 저장, 모의 일정 문자, 재전화 안내를 차례로 확인한다. 각 단계와 담당자 상세 주소를 터미널에 출력한다.
+
+화면을 촬영할 때는 [브라우저 통화](http://localhost:8000/call)와 [담당자 접수 목록](http://localhost:8000/staff/tickets)을 연다. 접수번호를 확인한 뒤 같은 건의 상세를 열어 진행한다.
+
+1. 브라우저에서 “물이 새요”, “욕실 천장에서 어제부터 가끔 물이 새요”, “근처에 전등이나 콘센트는 없어요”라고 한통의 질문에 답한다. 첫 되읽기 뒤에 “아니요, 욕실 말고 주방이에요”라고 정정한다. 주방으로 다시 안내하면 “네, 맞아요”, 추가 도움 질문에는 “없습니다”라고 말한다.
+2. 담당자 상세의 **보낸 문자**에서 접수번호와 관리사무소 번호를 보여 준다.
+3. 방문 일정에 `2026-12-12`와 `14:00`을 입력하고 저장한다. 일정 문자의 `12월 12일(토) 오후 2시`를 보여 준다.
+4. 브라우저로 다시 전화해 “주방 누수 건 기사님은 언제 오세요?”라고 묻는다.
+
+### 촬영용 초기화
 
 촬영 중 만든 접수를 지우고 기본 CSV의 접수 상태와 방문 일정으로 돌아갈 때 실행한다.
 
@@ -110,7 +154,14 @@ docker compose run --rm -T -e LLM_PROVIDER=rule app python -m app.voice.text_sim
 docker compose run --rm -T app python -m seed --reset-demo-tickets
 ```
 
-가상 단지의 종료된 시뮬레이터·테스트 통화와 해당 접수, 대화 기록, 문자 로그를 삭제한다. 기본 시드 접수의 상태와 일정은 `tickets.csv` 값으로 복원한다. 현재 공지, 진행 중인 통화, 다른 채널 접수는 보존한다. 외부 작업 키트를 썼다면 같은 `--data-dir`을 함께 지정한다.
+가상 단지의 종료된 브라우저·시뮬레이터·테스트 통화와 해당 접수, 대화 기록, 문자 로그를 삭제한다. 기본 시드 접수의 상태와 일정은 `tickets.csv` 값으로 복원하고 해당 시드의 모의 문자 기록도 지운다. 외부 작업 키트를 썼다면 같은 `--data-dir`을 함께 지정한다.
+
+## 문자 업체와 Twilio 전화 연결 준비
+
+- **국내 문자.** 솔라피 계정의 등록 발신번호, `SOLAPI_API_KEY`, `SOLAPI_API_SECRET`, `SOLAPI_SENDER`를 준비한다. 발송 업체와 번호가 확정되면 `SMS_PROVIDER=solapi`로 전환한다. [솔라피 API 인증](https://solapi.com/developers/api/authentication-api-key) · [발신번호 안내](https://solapi.dev/guides/faq)
+- **Twilio 문자.** 자유 문구를 지원하는 계정에서 발송 권한이 있는 `PHONE_NUMBER`와 `PHONE_ACCOUNT_SID`, `PHONE_AUTH_TOKEN`을 준비한다. `SMS_PROVIDER=twilio`로 전환할 수 있다. 체험 계정의 SMS는 Twilio가 제공하는 문구로 제한된다. [Messages API](https://www.twilio.com/docs/messaging/api/message-resource) · [체험 제한](https://www.twilio.com/docs/usage/trials#pre-defined-content)
+- **Twilio 전화.** 계정 이메일과 테스트 전화를 걸 본인 휴대폰 번호를 인증한다. Console의 **Try out Voice → Inbound**에서 인증 번호와 배정된 체험 번호를 확인한다. 미국 번호는 배정 및 가입 국가 조건을 Console에서 확인한다. 현재 체험 계정은 `<Stream>`과 `<ConversationRelay>`를 지원하지 않으므로 한통의 실시간 전화 연결에는 이를 지원하는 계정이 필요하다. [Voice 체험](https://www.twilio.com/docs/usage/trials/try-out-voice) · [국가 제한](https://www.twilio.com/docs/usage/trials#geographic-restrictions)
+- **Cloudflare Tunnel.** Cloudflare 계정, 관리 중인 도메인의 공개 호스트명, Windows 또는 Docker에서 실행할 `cloudflared`와 `TUNNEL_TOKEN`을 준비한다. `PUBLIC_BASE_URL`에는 `https://voice.example.com`처럼 공개 주소를 넣는다. Windows에서 커넥터를 실행하면 원본 주소는 `http://127.0.0.1:8000`이고 같은 Compose 네트워크의 커넥터에서는 `http://app:8000`을 쓴다. 전화 채널을 구현한 뒤 Twilio의 **A call comes in**에 HTTPS `POST` 웹훅을 등록하고 `X-Twilio-Signature`를 검증한다. 공개 경로는 전화 웹훅으로 제한한다. [Cloudflare 터널 설정](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/) · [Twilio 웹훅 보안](https://www.twilio.com/docs/usage/webhooks/webhooks-security)
 
 ## 기준 문서 동기화
 

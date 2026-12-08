@@ -7,7 +7,8 @@ from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST
-from app.db.models import Call, CallTurn, Household, Ticket
+from app.actions.send_sms import queue_visit, send_queued_sms
+from app.db.models import Call, CallTurn, Household, SMSLog, Ticket
 from app.db.session import get_engine
 from app.staff.auth import csrf_token, redirect, require_csrf, require_staff
 from app.staff.presentation import STATUSES, deadline_label, local_time, render, urgent_labels
@@ -64,6 +65,7 @@ def _detail(
     contact = next((number for number in (home.mobile_phone, home.home_phone)
                     if number and re.fullmatch(r"010-0000-[0-9]{4}", number)), None) if home else None
     urgency = urgent_labels(ticket.received_at, datetime.now(KST), call.transfer_result if call else None)
+    messages = db.scalars(select(SMSLog).where(SMSLog.ticket_id == ticket.id).order_by(SMSLog.id)).all()
     turns = []
     if call is not None:
         turns = db.scalars(
@@ -75,7 +77,7 @@ def _detail(
         ).all()
     return render(
         request, "ticket.html", section="tickets", csrf=csrf_token(request), ticket=ticket,
-        home=home, call=call, turns=turns, contact=contact, urgency=urgency,
+        home=home, call=call, turns=turns, contact=contact, urgency=urgency, messages=messages,
         saved=saved, error=error, status=422 if error else 200,
         visit_date=local_time(ticket.visit_at, "%Y-%m-%d") if visit_date is None else visit_date,
         visit_time=local_time(ticket.visit_at, "%H:%M") if visit_time is None else visit_time,
@@ -109,9 +111,13 @@ def save_visit(
             visit_date=visit_date, visit_time=visit_time,
         )
 
-    if ticket.visit_at != visit or ticket.status != "SCHEDULED":
+    changed = ticket.visit_at != visit or ticket.status != "SCHEDULED"
+    if changed:
         ticket.visit_at = visit
         ticket.status = "SCHEDULED"
         ticket.updated_at = datetime.now(UTC)
+    sms_id = queue_visit(db, ticket, visit, changed=changed)
     db.commit()
+    if sms_id is not None:
+        send_queued_sms(db, sms_id)
     return redirect(f"/staff/tickets/{ticket_id}?saved=1")

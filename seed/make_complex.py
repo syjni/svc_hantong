@@ -69,7 +69,10 @@ def make_complex(
     for address in sorted(addresses | households.keys()):
         household = households.get(address)
         if household is None:
-            household = Household(complex_id=complex_.id, building=address[0], unit=address[1])
+            household = Household(
+                complex_id=complex_.id, building=address[0], unit=address[1],
+                notice_sms_consent=address == ("101", "1203") and contact_phones.get(address) == "010-0000-1203",
+            )
             session.add(household)
             households[address] = household
         if address in contact_phones:

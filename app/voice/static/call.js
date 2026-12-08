@@ -3,8 +3,15 @@ const endButton = document.querySelector('#end');
 const status = document.querySelector('#status');
 const caption = document.querySelector('#caption');
 const timings = document.querySelector('#timings');
+const keypad = document.querySelector('#keypad');
+const keys = keypad.querySelectorAll('[data-digit]');
 const RATE = 16000;
 let active;
+
+function showKeypad(visible = false, enabled = false) {
+  keypad.hidden = !visible;
+  keys.forEach(key => { key.disabled = !enabled; });
+}
 
 function pcmChunk(samples) {
   const encoded = new DataView(new ArrayBuffer(samples.length * 2));
@@ -52,6 +59,10 @@ function receiveMic(call, chunk) {
     call.preRoll.push(chunk);
     if (call.preRoll.length > 10) call.preRoll.shift();
     if (!voiced) return;
+    if (call.continuing) {
+      call.continuing = false;
+      call.socket.send(JSON.stringify({type: 'speech'}));
+    }
     call.frames = call.preRoll;
     call.preRoll = [];
     call.voicedFrames = 0;
@@ -73,10 +84,11 @@ function receiveMic(call, chunk) {
   call.socket.send(encodeWav(frames));
 }
 
-function audibleOffset(buffer) {
+function audibleOffset(buffer, from = 0) {
   const waveform = buffer.getChannelData(0);
-  const first = waveform.findIndex(sample => Math.abs(sample) >= 0.015);
-  return Math.max(0, first) / buffer.sampleRate;
+  const index = Math.round(from * buffer.sampleRate);
+  const first = waveform.subarray(index).findIndex(sample => Math.abs(sample) >= 0.015);
+  return (index + Math.max(0, first)) / buffer.sampleRate;
 }
 
 function outputTime(context, scheduled) {
@@ -95,9 +107,9 @@ async function queueAudio(call, reply, chunk, audio) {
   const firstSound = start + audibleOffset(decoded);
   reply.nextTime = start + decoded.duration;
   reply.firstSound ??= firstSound;
-  reply.contentSound ??= chunk.filler ? undefined : firstSound;
+  if (!chunk.filler) reply.contentSound ??= start + audibleOffset(decoded, chunk.contentOffset ?? 0);
   if (!chunk.filler) caption.textContent = reply.text;
-  status.textContent = chunk.filler ? '확인할게요.' : '한통이 말하고 있어요.';
+  status.textContent = chunk.filler ? (chunk.fillerText ?? '확인할게요.') : '한통이 말하고 있어요.';
   reply.ended = new Promise(resolve => { source.onended = resolve; });
   source.start(start);
 }
@@ -116,16 +128,18 @@ async function finishReply(call, reply, done) {
   const sttMs = reply.dialogMs === null ? null : call.sttMs;
   if (latencyMs !== null) {
     const row = document.createElement('li');
-    row.textContent = `첫 소리 ${latencyMs}ms · 본답 ${contentMs}ms · STT 확정 ${sttMs}ms · 상태기계/LLM ${reply.dialogMs}ms · TTS 첫 바이트 ${done.ttsMs}ms`;
+    row.textContent = `첫 소리 ${latencyMs}ms · 본답 ${contentMs}ms · STT 확정 ${sttMs}ms · 상태기계/LLM ${reply.dialogMs}ms · LLM ${reply.llmCalled ? '호출' : '미호출'} · TTS 첫 바이트 ${done.ttsMs}ms`;
     timings.append(row);
   }
   call.socket.send(JSON.stringify({type: 'played', id: reply.id, latencyMs, contentMs, sttMs}));
   call.speechEnd = null;
   call.lastVoice = null;
   call.requestedFinal = false;
+  call.continuing = false;
   call.sttMs = null;
   if (!reply.closed) {
     call.listening = true;
+    showKeypad(reply.keypad, reply.keypad);
     status.textContent = '듣고 있어요. 말씀해 주세요.';
   }
 }
@@ -138,6 +152,7 @@ function cleanup(call, message) {
   call.context?.close();
   startButton.disabled = false;
   endButton.disabled = true;
+  showKeypad();
   status.textContent = message;
 }
 
@@ -173,18 +188,27 @@ startButton.addEventListener('click', async () => {
       if (message.type === 'ready') {
         call.streaming = message.streaming;
         call.endpointMs = message.endpointMs;
-        document.querySelector('#engine').textContent = `${message.stt} · 말 끝 기준 ${message.endpointMs}ms`;
+        document.querySelector('#engine').textContent = `${message.stt} · 말 끝 기준 ${message.endpointMs}ms · 머뭇거림 ${message.hesitationMs}ms 추가`;
+      }
+      if (message.type === 'continueListening') {
+        call.continuing = true;
+        call.listening = true;
+        call.lastVoice = null;
+        status.textContent = '듣고 있어요. 계속 말씀해 주세요.';
       }
       if (message.type === 'heard') {
         call.listening = false;
+        showKeypad();
         const end = call.lastVoice === null ? null : outputTime(call.context, call.lastVoice / RATE);
         call.speechEnd = end;
         call.sttMs = end === null ? null : Math.max(0, Math.round(performance.now() - end));
         status.textContent = '말씀을 확인하고 있어요.';
       }
-      if (message.type === 'reply') {
+      if (message.type === 'waiting' || message.type === 'reply') {
         call.listening = false;
-        call.reply = {...message, queue: Promise.resolve()};
+        showKeypad(message.keypad);
+        if (call.reply?.id === message.id) Object.assign(call.reply, message);
+        else call.reply = {...message, queue: Promise.resolve()};
       }
       if (message.type === 'chunk') call.chunk = message;
       if (message.type === 'done') {
@@ -197,6 +221,14 @@ startButton.addEventListener('click', async () => {
     cleanup(call, '마이크를 열 수 없어요. 브라우저에서 마이크 권한을 확인해 주세요.');
   }
 });
+
+keys.forEach(key => key.addEventListener('click', () => {
+  const call = active;
+  if (key.disabled || !call?.listening || call.socket.readyState !== WebSocket.OPEN) return;
+  call.listening = false;
+  showKeypad();
+  call.socket.send(JSON.stringify({type: 'dtmf', digit: key.dataset.digit}));
+}));
 
 endButton.addEventListener('click', () => {
   if (active?.listening && active.socket?.readyState === WebSocket.OPEN) {

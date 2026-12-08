@@ -1,6 +1,8 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+
+from app.dialog.normalization import normalize_location, severity_from_text
 
 DefectType = Literal["누수", "균열", "결로", "들뜸·탈락", "기능 불량", "오염·변색", "기타"]
 HazardNearby = Literal["있음", "없음", "모르겠다"]
@@ -28,6 +30,22 @@ class Slots(BaseModel):
             if len(value) > 160 or "\n" in value or "\r" in value:
                 raise ValueError("Slot values must be short, single-line statements")
         return value or None
+
+    @field_validator("location")
+    @classmethod
+    def standard_location(cls, value: str | None) -> str | None:
+        return normalize_location(value) if value else value
+
+    @field_validator("severity")
+    @classmethod
+    def standard_severity(cls, value: str | None) -> str | None:
+        return (severity_from_text(value) or value) if value else value
+
+    @model_validator(mode="after")
+    def read_leak_severity(self) -> "Slots":
+        if not self.severity and self.symptom and (self.defect_type == "누수" or "샘" in self.symptom):
+            self.severity = severity_from_text(self.symptom)
+        return self
 
     def missing_fields(self) -> list[str]:
         required = ["location", "symptom", "started_at_raw", "severity"]

@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import wave
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from time import perf_counter
 from urllib.parse import urlsplit
@@ -17,18 +18,25 @@ from sqlalchemy.orm import sessionmaker
 from app.actions.handoff import HandoffEvent
 from app.db.models import CallTurn
 from app.db.session import get_engine
+from app.dialog.endpoint import hesitation_only
 from app.dialog.state_machine import Dialog
+from app.dialog.templates import readback_opening
 from app.llm.adapter import build_adapter
 from app.llm.contracts import DialogState
-from app.voice.prepare_audio import FILLER, INVALID_AUDIO, TRY_AGAIN
-from app.voice.runtime import CallRuntime, run_call
-from app.voice.speech import Deepgram, PromptCache, check_wav, endpointing_ms, finalized_transcript, recognizer, sentences, synthesizer
+from app.voice.channels import Dtmf
+from app.voice.prepare_audio import FILLER, INVALID_AUDIO, LUNA_WAIT, TAKE_YOUR_TIME, TRY_AGAIN
+from app.voice.runtime import CallRuntime, InputDecision, run_call
+from app.voice.speech import (
+    SLOW_TTS_SPEED, Deepgram, PromptCache, check_wav, endpointing_ms, finalized_transcript, join_wavs, recognizer, sentences, synthesizer,
+)
 
 DIRECTORY = Path(__file__).parent
 templates = Jinja2Templates(directory=DIRECTORY / "templates")
 router = APIRouter()
 logger = logging.getLogger(__name__)
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+HESITATION_EXTRA_S = 0.65
+CONTINUATION_MAX_S = 8.0
 
 
 def _origin_allowed(socket: WebSocket) -> bool:
@@ -51,19 +59,59 @@ class BrowserChannel:
         self.endpoint_ms = endpointing_ms()
         self.stt_final_at: float | None = None
         self.reply_id = 0
+        self.sent_luna_wait = False
+        self.readback_worker = ThreadPoolExecutor(max_workers=1)
+        self.prepared_opening: tuple[str, Future[bytes]] | None = None
+        self.readback_turn = False
 
     async def start(self) -> None:
         if isinstance(self.stt, Deepgram):
             await self.stt.open(self.endpoint_ms)
-        logger.info("Browser STT=%s endpointing_ms=%s", self.stt.name, self.endpoint_ms)
+        hesitation_ms = round(HESITATION_EXTRA_S * 1000)
+        logger.info("Browser STT=%s endpointing_ms=%s hesitation_extra_ms=%s", self.stt.name, self.endpoint_ms, hesitation_ms)
         await self.socket.send_json({
             "type": "ready", "stt": self.stt.name, "streaming": isinstance(self.stt, Deepgram),
-            "endpointMs": self.endpoint_ms,
+            "endpointMs": self.endpoint_ms, "hesitationMs": hesitation_ms,
         })
 
     async def close(self) -> None:
+        self._discard_opening()
+        self.readback_worker.shutdown(wait=False, cancel_futures=True)
         if isinstance(self.stt, Deepgram):
             await self.stt.close()
+
+    def _discard_opening(self) -> None:
+        prepared, self.prepared_opening = self.prepared_opening, None
+        if prepared is not None:
+            prepared[1].cancel()
+
+    def prepare_readback(self, decision: InputDecision) -> None:
+        if decision.repeat:
+            return
+        self.readback_turn = decision.turn.is_readback
+        dialog = self.runtime.dialog
+        slots = dialog.slots
+        if not (
+            (self.readback_turn or dialog.state == DialogState.AS_INTAKE)
+            and decision.log_state is None and decision.hazard is None
+            and slots.location and slots.started_at_raw and slots.symptom
+        ):
+            self._discard_opening()
+            return
+        opening = readback_opening(slots.location, slots.started_at_raw, slots.symptom)
+        if self.prepared_opening is not None and self.prepared_opening[0] == opening:
+            return
+        self._discard_opening()
+        if self.cached.get(opening) is None:
+            self.prepared_opening = opening, self.readback_worker.submit(self.tts.synthesize, opening)
+
+    def _readback_opening_audio(self, sentence: str, cached: bytes | None) -> bytes:
+        prepared, self.prepared_opening = self.prepared_opening, None
+        if prepared is not None:
+            if prepared[0] == sentence:
+                return prepared[1].result()
+            prepared[1].cancel()
+        return cached if cached is not None else self.tts.synthesize(sentence)
 
     async def _message(self, timeout: float) -> dict:
         packet = await asyncio.wait_for(self.socket.receive(), timeout)
@@ -74,37 +122,50 @@ class BrowserChannel:
     def _send_json(self, payload: dict) -> None:
         from_thread.run(self.socket.send_json, payload)
 
-    def receive(self) -> str | None:
-        if isinstance(self.stt, Deepgram):
-            try:
-                text = from_thread.run(self._receive_stream)
-            except TimeoutError:
-                return None
-        else:
-            text = self._receive_local()
-        if text is not None and text != "/종료":
+    def receive(self) -> str | Dtmf | None:
+        while True:
+            if isinstance(self.stt, Deepgram):
+                try:
+                    text = from_thread.run(self._receive_stream)
+                except TimeoutError:
+                    return None
+            else:
+                text = self._receive_local()
+            if text != "":
+                break
+            self._audio(TAKE_YOUR_TIME, dialog_ms=None)
+        if isinstance(text, str) and text != "/종료":
             self.stt_final_at = perf_counter()
             self._send_json({"type": "heard"})
         return text
 
-    async def _receive_stream(self) -> str:
+    async def _receive_stream(self) -> str | Dtmf:
         parts: list[str] = []
+        pending = ""
+        resumed = False
+        clock = asyncio.get_running_loop().time
         sound = asyncio.create_task(self._message(120))
         transcript = asyncio.create_task(self.stt.event())
-        deadline = asyncio.get_running_loop().time() + 120
+        deadline = clock() + 120
         try:
             while True:
-                timeout = deadline - asyncio.get_running_loop().time()
+                timeout = max(0, deadline - clock())
                 done, _ = await asyncio.wait((sound, transcript), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
-                if not done or timeout <= 0:
+                if not done or (timeout == 0 and transcript not in done):
+                    if pending:
+                        return _complete(pending, " ".join(parts))
                     raise TimeoutError
                 if sound in done:
                     packet = sound.result()
-                    command = packet.get("text")
-                    if command == '{"type":"end"}':
+                    command = _command(packet)
+                    if command.get("type") == "end":
                         return "/종료"
-                    if command == '{"type":"finalize"}':
-                        await self.stt.finalize()
+                    if command.get("type") == "dtmf":
+                        if event := self._dtmf(command):
+                            return event
+                    elif command.get("type") == "finalize":
+                        if not pending or resumed:
+                            await self.stt.finalize()
                     else:
                         audio = packet.get("bytes")
                         if audio is None or not 0 < len(audio) <= 3200 or len(audio) % 2:
@@ -112,23 +173,52 @@ class BrowserChannel:
                         await self.stt.pcm(audio)
                     sound = asyncio.create_task(self._message(120))
                 if transcript in done:
-                    text = finalized_transcript(parts, transcript.result())
-                    if text:
-                        return text
+                    event = transcript.result()
+                    tail = finalized_transcript(parts, event)
+                    if tail and pending:
+                        return _complete(pending, tail)
+                    if tail:
+                        if not self.runtime.should_wait_for_speech(tail):
+                            return tail
+                        pending = tail
+                        parts.clear()
+                        deadline = clock() + HESITATION_EXTRA_S
+                    elif pending and not resumed and _speech_resumed(event):
+                        resumed = True
+                        deadline = clock() + CONTINUATION_MAX_S
                     transcript = asyncio.create_task(self.stt.event())
         finally:
             sound.cancel()
             transcript.cancel()
             await asyncio.gather(sound, transcript, return_exceptions=True)
 
-    def _receive_local(self) -> str | None:
+    def _dtmf(self, command: dict) -> Dtmf | None:
+        digit = command.get("digit")
+        if self.runtime.can_receive_dtmf and digit in ("1", "2"):
+            return Dtmf(digit)
+        return None
+
+    def _receive_local(self) -> str | Dtmf | None:
+        pending = ""
+        resumed = False
+        deadline = perf_counter() + 120
         while True:
             try:
-                packet = from_thread.run(self._message, 120)
+                packet = from_thread.run(self._message, max(0, deadline - perf_counter()))
             except TimeoutError:
-                return None
-            if packet.get("text") == '{"type":"end"}':
+                return _complete(pending, "") if pending else None
+            command = _command(packet)
+            if command.get("type") == "end":
                 return "/종료"
+            if command.get("type") == "dtmf":
+                if event := self._dtmf(command):
+                    return event
+                continue
+            if command.get("type") == "speech" and pending:
+                if not resumed:
+                    resumed = True
+                    deadline = perf_counter() + CONTINUATION_MAX_S
+                continue
             audio = packet.get("bytes")
             if audio is None:
                 raise ValueError("마이크 음성 메시지가 필요해요.")
@@ -138,32 +228,63 @@ class BrowserChannel:
                 self._audio(INVALID_AUDIO, dialog_ms=None)
                 continue
             text = self.stt.transcribe(audio)
+            if pending:
+                return _complete(pending, text)
             if not text:
                 self._audio(TRY_AGAIN, dialog_ms=None)
                 continue
-            return text
+            if not self.runtime.should_wait_for_speech(text):
+                return text
+            pending = text
+            self._send_json({"type": "continueListening"})
+            deadline = perf_counter() + HESITATION_EXTRA_S
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, *, slow: bool = False) -> None:
         final_at, self.stt_final_at = self.stt_final_at, None
-        self._audio(text, dialog_ms=round((perf_counter() - final_at) * 1000) if final_at is not None else None)
+        self._audio(text, dialog_ms=round((perf_counter() - final_at) * 1000) if final_at is not None else None, slow=slow)
 
-    def _audio(self, text: str, *, dialog_ms: int | None) -> None:
+    def play_luna_wait(self) -> None:
+        if self.stt_final_at is None or self.sent_luna_wait:
+            return
+        if (audio := self.cached.get(LUNA_WAIT)) is not None:
+            self.sent_luna_wait = True
+            reply_id = self.reply_id + 1
+            self._send_json({"type": "waiting", "id": reply_id})
+            self._chunk(audio, filler=True, filler_text=LUNA_WAIT, reply_id=reply_id)
+
+    def _audio(self, text: str, *, dialog_ms: int | None, slow: bool = False) -> None:
         self.reply_id += 1
-        parts = [(sentence, self.cached.get(sentence)) for sentence in sentences(text)]
+        sent_wait, self.sent_luna_wait = self.sent_luna_wait, False
+        parts = [(sentence, None if slow else self.cached.get(sentence)) for sentence in sentences(text)]
         self._send_json({
             "type": "reply", "id": self.reply_id, "text": text, "closed": self.runtime.closed,
             "dialogMs": dialog_ms,
+            "keypad": self.runtime.can_receive_dtmf,
+            "llmCalled": self.runtime.dialog.llm_called if dialog_ms is not None else None,
         })
         if (
-            dialog_ms is not None and parts[0][1] is None
+            not slow and not sent_wait and not self.readback_turn and dialog_ms is not None and parts[0][1] is None
             and self.runtime.dialog.state not in {DialogState.SAFETY, DialogState.HANDOFF, DialogState.CLOSING}
             and (filler := self.cached.get(FILLER)) is not None
         ):
             self._chunk(filler, filler=True)
         start = perf_counter()
         first_byte_ms = None
+        if self.readback_turn:
+            self.readback_turn = False
+            opening, cached = parts.pop(0)
+            audio = self._readback_opening_audio(opening, cached)
+            filler = None if sent_wait else self.cached.get(FILLER)
+            offset = None
+            if filler is not None:
+                audio, offset = join_wavs(filler, audio)
+            first_byte_ms = round((perf_counter() - start) * 1000)
+            self._chunk(audio, filler=False, content_offset=offset)
         for sentence, cached in parts:
-            audio = cached if cached is not None else self.tts.synthesize(sentence)
+            if slow:
+                audio = self.tts.synthesize(sentence, speed=SLOW_TTS_SPEED)
+            else:
+                audio = cached if cached is not None else self.tts.synthesize(sentence)
             if first_byte_ms is None:
                 first_byte_ms = round((perf_counter() - start) * 1000)
             self._chunk(audio, filler=False)
@@ -185,15 +306,42 @@ class BrowserChannel:
         async with asyncio.timeout(120):
             while True:
                 packet = await self._message(120)
-                if packet.get("bytes") is None and packet.get("text") != '{"type":"finalize"}':
-                    return json.loads(packet.get("text") or "null")
+                if packet.get("bytes") is None:
+                    command = _command(packet)
+                    if command.get("type") not in {"finalize", "dtmf"}:
+                        return command
 
-    def _chunk(self, wav: bytes, *, filler: bool) -> None:
-        self._send_json({"type": "chunk", "id": self.reply_id, "filler": filler})
+    def _chunk(
+        self, wav: bytes, *, filler: bool, content_offset: float | None = None,
+        filler_text: str | None = None, reply_id: int | None = None,
+    ) -> None:
+        self._send_json({
+            "type": "chunk", "id": reply_id if reply_id is not None else self.reply_id, "filler": filler,
+            "contentOffset": content_offset, "fillerText": filler_text,
+        })
         from_thread.run(self.socket.send_bytes, wav)
 
     def handoff(self, event: HandoffEvent) -> None:
         self._send_json({"type": "handoff", "target": event.target})
+
+
+def _command(packet: dict) -> dict:
+    value = json.loads(packet.get("text") or "null")
+    return value if isinstance(value, dict) else {}
+
+
+def _speech_resumed(event: dict) -> bool:
+    if event.get("type") == "SpeechStarted":
+        return True
+    if event.get("type") == "Results":
+        alternatives = event.get("channel", {}).get("alternatives", [])
+        return bool(alternatives and alternatives[0].get("transcript", "").strip())
+    return False
+
+
+def _complete(first: str, tail: str) -> str:
+    text = f"{first} {tail}".strip()
+    return "" if hesitation_only(text) else text
 
 
 def measured_ms(ack: dict, field: str) -> int | None:
@@ -205,9 +353,10 @@ def _run_browser(socket: WebSocket) -> None:
     sessions = sessionmaker(bind=get_engine())
     runtime = CallRuntime(sessions, Dialog(build_adapter()), f"browser-{uuid4()}", from_number="010-0000-1203")
     channel = BrowserChannel(socket, runtime)
+    runtime.dialog.on_llm_start = channel.play_luna_wait
     try:
         from_thread.run(channel.start)
-        run_call(channel, runtime)
+        run_call(channel, runtime, on_decision=channel.prepare_readback)
     finally:
         from_thread.run(channel.close)
 

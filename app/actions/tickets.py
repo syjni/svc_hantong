@@ -21,11 +21,11 @@ class SavedTicket:
 
 def save_ticket(
     session: Session, call: Call, issue_seq: int, slots: Slots, *, agreed: bool, received_at: datetime,
-    hazard_type: str | None = None,
+    hazard_type: str | None = None, unverified_slots: dict[str, str] | None = None,
 ) -> SavedTicket:
     key = f"{call.id}:{issue_seq}"
     missing = slots.missing_fields()
-    status = "RECEIVED" if agreed and not missing else "NEEDS_INFO"
+    status = "RECEIVED" if agreed and not missing and not unverified_slots else "NEEDS_INFO"
     local_date = received_at.astimezone(KST).date()
     started_at, approximate = started_date(
         slots.started_at_raw, (call.started_at or received_at).astimezone(KST).date(),
@@ -56,6 +56,7 @@ def save_ticket(
                 started_at_approx=approximate,
                 needs_site_check=slots.hazard_nearby == "모르겠다",
                 missing_fields=missing,
+                unverified_slots=unverified_slots or None,
                 status=status,
                 urgent=hazard_type is not None,
                 hazard_type=hazard_type,

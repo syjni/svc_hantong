@@ -15,7 +15,8 @@ from websockets.asyncio.client import connect
 SAMPLE_RATE = 16_000
 MAX_SECONDS = 20
 MAX_WAV_BYTES = 2 * SAMPLE_RATE * MAX_SECONDS + 44
-KEYTERMS = ("누수", "욕실", "주방", "베란다", "가스", "콘센트", "전등", "물이 새요", "물 새요")
+KEYTERMS = ("물이 새요", "물 새요", "누수", "욕실", "주방", "베란다", "천장", "가스", "콘센트", "전등")
+SLOW_TTS_SPEED = 0.75
 
 
 def endpointing_ms() -> int:
@@ -27,6 +28,19 @@ def endpointing_ms() -> int:
 
 def sentences(text: str) -> list[str]:
     return re.split(r"(?<=[.!?。？！])\s+", text.strip())
+
+
+def join_wavs(prefix: bytes, content: bytes) -> tuple[bytes, float]:
+    output = io.BytesIO()
+    with wave.open(io.BytesIO(prefix)) as first, wave.open(io.BytesIO(content)) as rest:
+        if first.getparams()[:3] != rest.getparams()[:3]:
+            raise ValueError("음성 합성 형식이 일치하지 않아요.")
+        frames = first.getnframes()
+        offset = frames / first.getframerate()
+        with wave.open(output, "wb") as combined:
+            combined.setparams(first.getparams())
+            combined.writeframes(first.readframes(frames) + rest.readframes(rest.getnframes()))
+    return output.getvalue(), offset
 
 
 def check_wav(audio: bytes) -> None:
@@ -52,7 +66,7 @@ class Deepgram:
         options = {
             "model": "nova-3", "language": "multi", "language_hint": "ko", "encoding": "linear16",
             "sample_rate": SAMPLE_RATE, "channels": 1, "interim_results": "true", "punctuate": "true",
-            "endpointing": silence_ms, "keyterm": KEYTERMS,
+            "endpointing": silence_ms, "vad_events": "true", "keyterm": KEYTERMS,
         }
         return urlencode(options, doseq=True)
 
@@ -128,11 +142,11 @@ class SupertonicF1:
         self.style = self.model.get_voice_style(voice_name="F1")
         self.lock = Lock()
 
-    def synthesize(self, text: str) -> bytes:
+    def synthesize(self, text: str, *, speed: float = 0.90) -> bytes:
         import numpy as np
 
         with self.lock:
-            signal, _ = self.model.synthesize(text, voice_style=self.style, lang="ko", speed=0.90)
+            signal, _ = self.model.synthesize(text, voice_style=self.style, lang="ko", speed=speed)
         samples = (np.clip(signal.reshape(-1), -1, 1) * 32767).astype("<i2")
         frame = self.model.sample_rate // 100
         full_frames = samples[:len(samples) // frame * frame].reshape(-1, frame).astype(np.float32)

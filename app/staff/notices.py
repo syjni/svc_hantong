@@ -3,11 +3,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST
-from app.db.models import Complex, Notice
+from app.actions.send_sms import simulate_notice_sms
+from app.db.models import Complex, Notice, NoticeSMS
 from app.staff.auth import csrf_token, redirect, require_csrf, require_staff
 from app.staff.presentation import local_time, render
 from app.staff.tickets import StaffDB
@@ -25,6 +26,7 @@ class NoticeForm(BaseModel):
     starts_at: str = ""
     ends_at: str = ""
     is_active: bool = False
+    notify_residents: bool = False
 
 
 def _complex_id(db: Session) -> int:
@@ -44,7 +46,7 @@ def _notice(db: Session, complex_id: int, notice_id: int, *, lock: bool = False)
 
 def _page(
     request: Request, db: Session, complex_id: int, *, editing: Notice | None = None,
-    form: NoticeForm | None = None, saved: bool = False, error: str = "",
+    form: NoticeForm | None = None, saved: bool = False, notified: bool = False, error: str = "",
 ):
     if form is None:
         form = NoticeForm(is_active=True) if editing is None else NoticeForm(
@@ -57,9 +59,14 @@ def _page(
         select(Notice).where(Notice.complex_id == complex_id)
         .order_by(Notice.updated_at.desc().nulls_last(), Notice.id.desc())
     ).all()
+    sent = db.execute(
+        select(NoticeSMS.notice_id, func.count().label("total"), func.min(NoticeSMS.body).label("body"))
+        .join(Notice).where(Notice.complex_id == complex_id).group_by(NoticeSMS.notice_id)
+    ).all()
     return render(
         request, "notices.html", section="notices", csrf=csrf_token(request), entries=entries, form=form,
         editing=editing, topics=TOPICS, buildings=BUILDINGS, saved=saved, error=error,
+        sent={message.notice_id: message for message in sent}, notified=notified,
         status=422 if error else 200,
     )
 
@@ -72,11 +79,14 @@ def _save(
     request: Request, db: Session, complex_id: int, form: NoticeForm, editing: Notice | None = None,
 ):
     title, body = form.title.strip(), form.body.strip()
+    notify = editing is None and form.notify_residents
     try:
         if not title or not body or len(title) > 100 or len(body) > 2000:
             raise ValueError("제목은 100자, 내용은 2,000자 이내로 모두 입력해 주세요.")
         if form.topic not in TOPICS or form.building not in ("", *BUILDINGS):
             raise ValueError("종류와 대상 동을 확인해 주세요.")
+        if notify and not form.is_active:
+            raise ValueError("입주민에게 알리려면 공지 공개도 선택해 주세요.")
         try:
             starts_at, ends_at = _parse_datetime(form.starts_at), _parse_datetime(form.ends_at)
         except ValueError as exc:
@@ -93,15 +103,22 @@ def _save(
     notice.is_active = form.is_active
     notice.updated_at = datetime.now(UTC)
     db.add(notice)
+    no_recipients = False
+    if notify:
+        db.flush()
+        simulate_notice_sms(db, notice, notice.updated_at)
+        no_recipients = not db.scalar(select(NoticeSMS.notice_id).where(NoticeSMS.notice_id == notice.id).limit(1))
     db.commit()
-    return redirect("/staff/notices?saved=1")
+    return redirect("/staff/notices?saved=1&no_recipients=1" if no_recipients else "/staff/notices?saved=1")
 
 
 @router.get("/notices")
-def list_notices(request: Request, db: StaffDB, edit: int | None = None, saved: bool = False):
+def list_notices(
+    request: Request, db: StaffDB, edit: int | None = None, saved: bool = False, no_recipients: bool = False,
+):
     complex_id = _complex_id(db)
     editing = _notice(db, complex_id, edit) if edit is not None else None
-    return _page(request, db, complex_id, editing=editing, saved=saved)
+    return _page(request, db, complex_id, editing=editing, saved=saved, notified=no_recipients)
 
 
 @router.post("/notices", dependencies=[Depends(require_csrf)])

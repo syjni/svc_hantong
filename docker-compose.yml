@@ -27,6 +27,13 @@ services:
       DEEPGRAM_API_KEY: "${DEEPGRAM_API_KEY:-}"
       BROWSER_STT: "${BROWSER_STT:-auto}"
       BROWSER_ENDPOINTING_MS: "${BROWSER_ENDPOINTING_MS:-900}"
+      SMS_PROVIDER: "${SMS_PROVIDER:-mock}"
+      SOLAPI_API_KEY: "${SOLAPI_API_KEY:-}"
+      SOLAPI_API_SECRET: "${SOLAPI_API_SECRET:-}"
+      SOLAPI_SENDER: "${SOLAPI_SENDER:-}"
+      PHONE_ACCOUNT_SID: "${PHONE_ACCOUNT_SID:-}"
+      PHONE_AUTH_TOKEN: "${PHONE_AUTH_TOKEN:-}"
+      PHONE_NUMBER: "${PHONE_NUMBER:-}"
       XDG_CACHE_HOME: /voice-cache
       SUPERTONIC_CACHE_DIR: /voice-cache/supertonic3
       HF_HOME: /voice-cache/huggingface

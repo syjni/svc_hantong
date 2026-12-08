@@ -1,7 +1,7 @@
 from enum import StrEnum
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.dialog.slots import Slots
 
@@ -19,6 +19,7 @@ class DialogState(StrEnum):
 
 class Output(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    corrected_text: str | None = Field(default=None, max_length=1600)
 
 
 class IntentOutput(Output):

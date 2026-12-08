@@ -27,3 +27,10 @@ def delete_simulated_calls(db: Session, complex_id: int) -> tuple[int, int]:
     db.execute(delete(CallTurn).where(CallTurn.call_id.in_(ids)))
     db.execute(delete(Call).where(Call.id.in_(ids)))
     return len(ids), removed
+
+
+def clear_seed_sms(db: Session, complex_id: int, ticket_numbers: list[str]) -> None:
+    seed_tickets = select(Ticket.id).join(Household).where(
+        Ticket.call_id.is_(None), Household.complex_id == complex_id, Ticket.ticket_no.in_(ticket_numbers),
+    )
+    db.execute(delete(SMSLog).where(SMSLog.ticket_id.in_(seed_tickets), SMSLog.status.in_(("SIMULATED", "SKIPPED"))))

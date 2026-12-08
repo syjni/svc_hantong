@@ -2,14 +2,17 @@ import json
 from datetime import date
 
 import httpx
+import pytest
 from openai import OpenAI
+from sqlalchemy.orm import sessionmaker
 
 from app.dialog.dates import started_date
 from app.dialog.slots import Slots
 from app.dialog.state_machine import Dialog
 from app.llm import adapter
-from app.llm.contracts import DialogState, IntentOutput
+from app.llm.contracts import ConfirmOutput, DialogState, IntakeOutput, IntentOutput
 from app.llm.rules import RuleAdapter, extract_slots
+from app.voice.runtime import CallRuntime
 
 
 def test_invalid_json_slot_values_are_not_replayed_or_applied():
@@ -34,7 +37,7 @@ def test_default_adapter_works_without_openai_credentials(monkeypatch):
 
 def test_openai_environment_switch_sends_one_structured_request(monkeypatch):
     requests = []
-    output = IntentOutput(intent="as_report", slots=Slots(symptom="물이 새요"), unclear=False)
+    output = IntentOutput(intent="as_report", slots=Slots(symptom="물이 새요"), unclear=False, corrected_text="물이 새요")
 
     def respond(request):
         requests.append(json.loads(request.content))
@@ -76,7 +79,138 @@ def test_openai_environment_switch_sends_one_structured_request(monkeypatch):
     assert request["store"] is False
     assert request["text"]["format"]["type"] == "json_schema"
     assert request["text"]["format"]["strict"] is True
+    assert "corrected_text" in request["text"]["format"]["schema"]["required"]
     assert json.loads(request["input"])["recent_turns"] == [list(turn) for turn in turns[-4:]]
+
+
+def test_runtime_checks_raw_and_corrected_text_before_applying_one_model_result():
+    class Rewrite:
+        calls = []
+
+        def interpret(self, state, utterance, slots, recent_turns):
+            self.calls.append(utterance)
+            return IntentOutput(
+                intent="as_report", slots=Slots(location="현관", symptom="연기가 나요"),
+                unclear=False, corrected_text="현관에 연기가 나요.",
+            ).model_dump_json()
+
+    rule = Rewrite()
+    dialog = Dialog(rule)
+    dialog.start()
+    call = CallRuntime(sessionmaker(), dialog, "test")
+    candidate = call.decide("현관에 연기가요.")
+    # An exact raw hazard bypasses the model, even if its surrounding text is noisy.
+    assert candidate.hazard.category == "화재"
+    assert not rule.calls
+
+    dialog.start()
+    candidate = call.decide("현관에 여니가 나요.")
+    assert candidate.turn.text == "연기가 나거나 불이 났다는 말씀이세요?"
+    assert candidate.text == "현관에 여니가 나요." and candidate.hazard is None
+    assert dialog.slots == Slots()
+    assert call.decide("예.").hazard.category == "화재"
+    assert rule.calls == ["현관에 여니가 나요."]
+
+
+def test_rules_first_only_calls_model_for_unresolved_answer_and_resets_usage():
+    class Fallback:
+        uses_llm = True
+
+        def __init__(self):
+            self.calls = []
+
+        def interpret(self, state, utterance, slots, recent_turns):
+            self.calls.append((state, utterance))
+            return IntakeOutput(slots=Slots(location="보조 주방"), next_question=None).model_dump_json()
+
+    fallback = Fallback()
+    dialog = Dialog(fallback)
+    dialog.start()
+    runtime = CallRuntime(sessionmaker(), dialog, "rules-first-test")
+    assert "어디에서" in runtime.decide("물이 새요").turn.text
+    assert not dialog.llm_called
+    assert "언제부터" in runtime.decide("다용도실이에요.").turn.text
+    assert dialog.llm_called and fallback.calls == [(DialogState.AS_INTAKE, "다용도실이에요.")]
+    assert runtime.decide("가수 냄새가 나요.").hazard_candidate.category == "가스"
+    assert not dialog.llm_called
+
+
+def test_model_cannot_set_electrical_proximity_outside_its_question():
+    results = iter((
+        IntentOutput(intent="as_report", unclear=False, slots=Slots(
+            location="욕실", symptom="물이 새요", defect_type="누수", hazard_nearby="없음",
+        )),
+        IntakeOutput(slots=Slots(started_at_raw="어제부터", severity="가끔", hazard_nearby="없음"), next_question=None),
+        IntakeOutput(slots=Slots(hazard_nearby="모르겠다"), next_question=None),
+        ConfirmOutput(answer="corrected", corrected_slots=Slots(location="주방", hazard_nearby="있음")),
+    ))
+
+    class EagerModel:
+        uses_llm = True
+
+        def interpret(self, *_):
+            return next(results).model_dump_json()
+
+    dialog = Dialog(EagerModel(), rules_first=False)
+    dialog.start()
+    assert dialog.turn("욕실에서 물이 새요").text == "언제부터 그랬어요?"
+    assert dialog.slots.hazard_nearby is None
+    assert dialog.turn("어제부터 가끔 그래요").text == "가까이에 전등이나 콘센트가 있나요?"
+    assert dialog.slots.hazard_nearby is None
+    assert dialog.turn("확실히는 모르겠어요").is_readback
+    correction = dialog.turn("아니요 주방이에요.")
+    assert correction.is_readback and dialog.slots.location == "주방"
+    assert dialog.slots.hazard_nearby == "모르겠다"
+
+
+@pytest.mark.parametrize(("spoken", "llm_called"), [
+    ("욕실에서 물이 새요, 전등은 없어요.", False),
+    ("물이 새는지 모르겠고 전등은 없어요.", True),
+])
+def test_rule_extracted_proximity_is_kept_even_when_model_attempt_falls_back(spoken, llm_called):
+    class InvalidModel:
+        uses_llm = True
+
+        def interpret(self, *_):
+            return "invalid json"
+
+    dialog = Dialog(InvalidModel())
+    dialog.start()
+    dialog.turn(spoken)
+    assert dialog.llm_called is llm_called
+    assert dialog.slots.hazard_nearby == "없음"
+
+
+def test_only_a_request_to_connect_hands_off():
+    dialog = Dialog(RuleAdapter())
+    dialog.start()
+    assert dialog.turn("상담원 연결됐나요?").save is None
+    assert dialog.turn("상담원 연결 안 해도 돼요.").save is None
+    assert dialog.turn("상담원 연결해 주세요.").direct_handoff == "agent"
+
+
+@pytest.mark.parametrize("location_answer", [
+    "욕실 말고 주방", "아니 주방", "아니요, 주방이에요.", "주방이에요, 주방", "주방에서 물이세요.",
+])
+def test_observed_leak_variants_and_explicit_location_corrections_do_not_call_luna(location_answer):
+    class UnexpectedModel:
+        uses_llm = True
+
+        def interpret(self, *_):
+            pytest.fail("This turn should be handled by rules")
+
+    dialog = Dialog(UnexpectedModel())
+    dialog.start()
+    runtime = CallRuntime(sessionmaker(), dialog, "leak-normalization")
+    first = runtime.decide("욕실 천장에 무리 새요.")
+    assert first.text == "욕실 천장에 무리 새요."
+    assert "언제부터" in first.turn.text
+    assert runtime.decide("어제부터 한 방울씩 떨어져요.").turn.text.endswith("콘센트가 있나요?")
+    assert runtime.decide("없어요.").turn.is_readback
+    corrected = runtime.decide(location_answer)
+    assert corrected.text == location_answer and corrected.turn.is_readback
+    assert corrected.turn.text.startswith("주방에서 어제부터")
+    assert not dialog.llm_called
 
 
 def test_relative_day_and_uncertain_start_date_are_handled_in_code():
@@ -91,4 +225,4 @@ def test_answer_about_drops_does_not_replace_location():
     patch = extract_slots("한 방울씩 떨어져요", current)
     merged = current.merge(patch)
     assert merged.location == "주방"
-    assert merged.severity == "한 방울씩"
+    assert merged.severity == "가끔"

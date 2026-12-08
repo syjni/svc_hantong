@@ -10,3 +10,8 @@ button:disabled { background: #e4eaf2 !important; color: #465a73 !important; bor
 :focus-visible { outline: 3px solid #123864; outline-offset: 3px; }
 #caption { border: 1px solid #cbd7e5; border-radius: 12px; min-height: 125px; padding: 22px; background: #fff; font-size: 26px; font-weight: 650; }
 summary { padding: 12px 0; min-height: 56px; cursor: pointer; }
+#keypad { margin: 0 0 16px; padding: 12px 16px 16px; border: 1px solid #cbd7e5; border-radius: 12px; }
+#keypad legend { font-weight: 700; }
+.keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.keys button { min-width: 0; min-height: 88px; padding: 8px; background: #164888; color: #fff; }
+.keys strong { display: block; font-size: 32px; line-height: 1.1; }

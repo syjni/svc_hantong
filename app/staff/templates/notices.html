@@ -5,7 +5,9 @@
     <h1>공지 관리</h1>
     <p class="context">한빛마을 <span class="dot" aria-hidden="true">·</span> 공지 {{ entries|length }}건</p>
   </header>
-  {% if saved %}<p class="feedback success" role="status">공지를 저장했어요.</p>{% endif %}
+  {% if saved %}
+    <p class="feedback success" role="status">공지를 저장했어요.{% if notified %} 대상 동에 문자 수신에 동의한 휴대전화가 없어요.{% endif %}</p>
+  {% endif %}
 
   <div class="notice-columns">
     <section aria-labelledby="notices">
@@ -25,6 +27,12 @@
                 aria-label="{{ notice.title }} 수정">수정</a>
             </div>
             <p class="preserve-lines">{{ notice.body }}</p>
+            {% if notice.id in sent %}
+              <details>
+                <summary>보낸 문자 · 모의 {{ sent[notice.id].total }}세대</summary>
+                <p class="preserve-lines">{{ sent[notice.id].body }}</p>
+              </details>
+            {% endif %}
             {% if notice.updated_at %}<p class="context">최근 수정 {{ notice.updated_at|local_time }}</p>{% endif %}
           </li>
         {% else %}
@@ -78,6 +86,13 @@
           <input type="checkbox" name="is_active" value="true"{% if form.is_active %} checked{% endif %}>
           공지 공개
         </label>
+        {% if not editing %}
+          <label class="checkbox">
+            <input type="checkbox" name="notify_residents" value="true" aria-describedby="notice-sms-help"{% if form.notify_residents %} checked{% endif %}>
+            입주민에게 알림
+          </label>
+          <p class="context" id="notice-sms-help">대상 동에서 문자 수신에 동의한 세대에 모의 문자를 남겨요.</p>
+        {% endif %}
         <div class="form-buttons">
           <button type="submit" class="primary">공지 저장</button>
           {% if editing %}<a class="button secondary" href="/staff/notices">취소</a>{% endif %}

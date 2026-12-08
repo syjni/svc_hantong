@@ -11,12 +11,22 @@ from app.llm.rules import RuleAdapter
 COMMON = (
     "한빛마을 A/S 접수의 발화 분석기다. 입주민이 방금 말한 내용만 슬롯으로 뽑고 "
     "모르는 값은 null로 둔다. 저장, 인계, 안내 사실을 만들지 않는다. "
-    "시점과 정도는 원문 그대로 쓰고 날짜 계산은 하지 않는다. "
+    "음성 인식 오류가 문맥과 발음상 명확할 때 corrected_text에 바로잡은 현재 발화 전체를 쓴다. "
+    "수정할 근거가 부족하거나 그대로 맞으면 null을 반환한다. 사람·세대·대상·증상을 추측하지 않는다. "
+    "위험, 부정, 불확실성, 숫자와 발화의 나머지 의미를 보존한다. 이전 발화를 새 발화에 추가하지 않는다. "
+    "슬롯과 의도는 보정한 발화에 근거한다. "
+    "같은 문장에 위치, 증상, 시점, 정도가 함께 있어도 각각의 슬롯에 기록한다. "
+    "symptom에는 어떤 문제가 생겼는지, started_at_raw에는 언제부터인지, "
+    "severity에는 얼마나 자주 또는 얼마나 심한지 담는다. 빈도와 양을 모두 말했으면 둘 다 severity에 담는다. "
+    "시점과 정도는 입주민 표현을 사용하고 날짜는 계산하지 않는다. "
     "누수·전기 주변에 관해 모른다고 답했을 때만 hazard_nearby를 '모르겠다'로 반환한다."
 )
 INSTRUCTIONS = {
     DialogState.INTENT: "용건을 분류하고 첫 발화에서 말한 A/S 슬롯을 한 번에 뽑는다.",
-    DialogState.AS_INTAKE: "새로 말한 슬롯과 정정한 슬롯만 뽑는다. next_question은 null로 둔다.",
+    DialogState.AS_INTAKE: (
+        "새로 말한 슬롯과 정정한 슬롯만 뽑는다. 같은 문제의 빈도나 양을 덧붙인 경우 severity를 갱신하고 "
+        "symptom은 null로 둔다. next_question은 null로 둔다."
+    ),
     DialogState.AS_CONFIRM: (
         "다시 읽은 내용에 명시적으로 동의할 때만 yes를 반환한다. "
         "'아니 X 말고 Y' 같은 말은 corrected로 표시하고 정정된 슬롯만 뽑는다."
@@ -25,6 +35,8 @@ INSTRUCTIONS = {
 
 
 class OpenAIAdapter:
+    uses_llm = True
+
     def __init__(self, client: OpenAI, model: str, reasoning_effort: str = "") -> None:
         self.client = client
         self.model = model
@@ -58,8 +70,8 @@ class OpenAIAdapter:
         return response.output_parsed.model_dump_json()
 
 
-def build_adapter() -> TurnAdapter:
-    provider = os.getenv("LLM_PROVIDER", "rule").strip().lower()
+def build_adapter(provider: str | None = None) -> TurnAdapter:
+    provider = (provider or os.getenv("LLM_PROVIDER", "rule")).strip().lower()
     if provider == "rule":
         return RuleAdapter()
     if provider != "openai":

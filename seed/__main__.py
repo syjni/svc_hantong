@@ -8,7 +8,7 @@ from seed.csv_data import CSVError, load_kit
 from seed.make_complex import make_complex
 from seed.make_notices import make_notices
 from seed.make_tickets import make_tickets
-from seed.reset_tickets import delete_simulated_calls
+from seed.reset_tickets import clear_seed_sms, delete_simulated_calls
 
 
 def main() -> None:
@@ -25,6 +25,7 @@ def main() -> None:
             if options.reset_demo_tickets:
                 calls, removed = delete_simulated_calls(session, complex_id)
                 restored = make_tickets(session, households, kit["tickets"], restore=True)
+                clear_seed_sms(session, complex_id, [row.required("ticket_no") for row in kit["tickets"]])
             else:
                 notices = make_notices(session, complex_id, kit.get("notices", []))
                 tickets = make_tickets(session, households, kit.get("tickets", []))

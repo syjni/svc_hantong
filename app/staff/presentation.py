@@ -28,6 +28,11 @@ SLOT_NAMES = {
     "severity": "정도",
     "hazard_nearby": "가까운 전기 설비",
 }
+SMS_STATUSES = {
+    "SIMULATED": "모의 발송", "ACCEPTED": "업체 접수", "SKIPPED": "문자 미발송",
+    "FAILED": "발송 실패", "PENDING": "발송 대기", "SUBMITTING": "발송 요청 중",
+    "UNCONFIRMED": "발송 결과 미확인",
+}
 
 
 def local_time(value: datetime | None, format_: str = "%Y.%m.%d %H:%M") -> str:
@@ -52,7 +57,7 @@ def urgent_labels(received_at: datetime | None, now: datetime, transfer_result: 
 
 
 templates.env.filters["local_time"] = local_time
-templates.env.globals.update(statuses=STATUSES, hazards=HAZARDS, slot_names=SLOT_NAMES)
+templates.env.globals.update(statuses=STATUSES, hazards=HAZARDS, slot_names=SLOT_NAMES, sms_statuses=SMS_STATUSES)
 
 
 def render(request: Request, name: str, *, status: int = 200, **context):

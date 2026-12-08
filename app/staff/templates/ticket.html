@@ -49,6 +49,14 @@
           {% for field in ticket.missing_fields or [] %} · {{ slot_names.get(field, field) }}{% endfor %}
         </p>
       {% endif %}
+      {% if ticket.unverified_slots %}
+        <h3>미확인 발화 원문</h3>
+        <dl class="data-grid">
+          {% for field, answer in ticket.unverified_slots.items() %}
+            <div><dt>{{ slot_names.get(field, "접수 내용 확인") }}</dt><dd>{{ answer }}</dd></div>
+          {% endfor %}
+        </dl>
+      {% endif %}
     </section>
 
     <section class="panel" aria-labelledby="visit">
@@ -73,6 +81,21 @@
       {% endif %}
     </section>
   </div>
+
+  <section class="panel followup" aria-labelledby="sms">
+    <h2 id="sms">보낸 문자</h2>
+    {% for message in messages %}
+      <article>
+        <h3>{{ "접수 문자" if message.kind == "receipt" else "방문 일정 문자" }}</h3>
+        <p><strong>{{ sms_statuses.get(message.status, "상태 미확인") }}</strong>
+          {% if message.sent_at %} · {{ message.sent_at|local_time }}{% endif %}</p>
+        {% if message.body %}<p class="preserve-lines">{{ message.body }}</p>{% endif %}
+        {% if message.status == "SKIPPED" %}<p>등록된 휴대폰이나 문자 안내 정보가 없어요.</p>{% endif %}
+      </article>
+    {% else %}
+      <p>아직 문자 기록이 없어요.</p>
+    {% endfor %}
+  </section>
 
   {% if call %}
     {% if call.summary %}

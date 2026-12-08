@@ -17,7 +17,7 @@ from app.voice.runtime import CallRuntime, run_call
 from app.voice.text_simulator import DEMO_UTTERANCES
 from seed.csv_data import load_kit
 from seed.make_tickets import make_tickets
-from seed.reset_tickets import delete_simulated_calls
+from seed.reset_tickets import clear_seed_sms, delete_simulated_calls
 
 
 pytestmark = pytest.mark.skipif(
@@ -61,6 +61,28 @@ def play(runtime, inputs):
     return result, lines
 
 
+def test_repeat_keeps_pending_question_and_direct_handoff_saves_partial(sessions):
+    runtime = new_call(sessions)
+    result, lines = play(runtime, (
+        "물이 새요", "다시 말해 주세요", "뭐라고요?", "못 알아들었어요", "욕실이에요.", "관리사무소 바꿔 줘",
+    ))
+    assert lines[2:5] == [
+        "한통(천천히): 물이 어디에서 새나요?", "한통(천천히): 어디에서 새나요?", "한통(천천히): 어디에서 새나요?",
+    ]
+    assert lines[-1] == "한통: 지금 관리사무소로 연결해 드릴게요. 말씀하신 내용은 남겼어요."
+    assert result.status == "NEEDS_INFO"
+    with sessions() as db:
+        call = db.get(Call, runtime.call_id)
+        ticket = db.scalar(select(Ticket).where(Ticket.call_id == call.id))
+        assert (ticket.location, call.transfer_target, call.handoff_reason) == ("욕실", "office", "user_request")
+
+    outside = new_call(sessions)
+    result, lines = play(outside, ("사람이랑 통화할래요",))
+    assert result is None and lines[-1] == "한통: 지금 상담원께 연결해 드릴게요."
+    with sessions() as db:
+        assert db.get(Call, outside.call_id).transfer_target == "agent"
+
+
 def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions, monkeypatch):
     monkeypatch.setenv("NOTICE_STALE_HOURS", "24")
     adapter = CountingAdapter()
@@ -69,15 +91,20 @@ def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions
         db.add(complex_)
         db.flush()
         home = Household(complex_id=complex_.id, building="101", unit="1203", mobile_phone="010-0000-0000")
-        db.add(home)
+        other_home = Household(complex_id=complex_.id, building="103", unit="1203")
+        db.add_all([home, other_home])
         db.flush()
         ticket = Ticket(
             household_id=home.id, ticket_no=f"TEST-{uuid4()}", status="SCHEDULED", location="주방", defect_type="누수",
-            due_date=date(2026, 12, 23), visit_at=datetime(2026, 12, 12, 5, tzinfo=UTC),
+            due_date=date(2026, 12, 23), visit_at=datetime(2026, 12, 12, 5, tzinfo=UTC), received_at=NOW,
+        )
+        other_ticket = Ticket(
+            household_id=other_home.id, ticket_no=f"TEST-{uuid4()}", status="RECEIVED", location="현관", defect_type="균열",
+            due_date=date(2026, 12, 23), received_at=NOW + timedelta(hours=1),
         )
         notice = Notice(complex_id=complex_.id, building="101", topic="승강기", title="점검", body="수정 전 공지", updated_at=NOW)
         other_notice = Notice(complex_id=complex_.id, building="102", topic="소독", title="다른 동 공지", body="다른 동 소독", updated_at=NOW)
-        db.add_all([ticket, notice, other_notice])
+        db.add_all([ticket, other_ticket, notice, other_notice])
         db.flush()
         notice_id = notice.id
 
@@ -85,7 +112,13 @@ def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions
     runtime.start()
     runtime.preload()
     assert runtime.receive("주방 누수 건 기사님은 언제 오세요?") == "주방 누수 건은 12월 12일 오후 2시에 방문 예정이에요."
-    assert "다른 댁 정보" in runtime.receive("101동 1303호 기사님은 언제 오세요?")
+    assert runtime.receive("백 삼 동 천 이백 삼호인데 기사 언제와?") == (
+        "말씀하신 동·호가 발신 세대와 달라요. 등록된 세대 기준으로 진행할까요?"
+    )
+    assert runtime.verified_home == ("101", "1203")
+    assert runtime.receive("네.") == "주방 누수 건은 12월 12일 오후 2시에 방문 예정이에요."
+    assert runtime.receive("전에 그거 또 그래요.") == "지난번 주방 누수 건 말씀이세요?"
+    assert runtime.receive("네.") == "주방 누수 건은 12월 12일 오후 2시에 방문 예정이에요."
     with sessions.begin() as db:
         db.get(Notice, notice_id).body = "방금 수정한 점검 공지입니다."
     assert runtime.receive("최신 공지 알려 주세요.") == (
@@ -114,6 +147,72 @@ def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions
     assert "등록된 번호로 확인되지 않아" in unregistered.receive("기사님은 언제 오세요?")
     unregistered.finish()
     assert adapter.states == []
+
+
+@pytest.mark.parametrize("state", [DialogState.AS_SAVED, DialogState.HANDOFF])
+def test_follow_up_can_read_the_new_ticket_and_notice_after_intake(sessions, state):
+    with sessions.begin() as db:
+        complex_ = Complex(name="추가 도움 검증 단지", office_phone="010-0000-0000")
+        db.add(complex_)
+        db.flush()
+        home = Household(complex_id=complex_.id, building="101", unit="1203")
+        db.add(home)
+        db.add(Notice(
+            complex_id=complex_.id, building=home.building, topic="소독",
+            title="소독 공지", body="오늘 오후에 소독해요.", updated_at=NOW,
+        ))
+        db.flush()
+        household_id = home.id
+
+    runtime = CallRuntime(sessions, Dialog(RuleAdapter()), f"test-{uuid4()}", household_id, now=lambda: NOW)
+    runtime.start()
+    runtime.preload()
+    if state == DialogState.AS_SAVED:
+        for spoken in DEMO_UTTERANCES:
+            reply = runtime.receive(spoken)
+    else:
+        for spoken in (*DEMO_UTTERANCES[:2], "사람이랑 통화할래요."):
+            runtime.receive(spoken)
+        assert "관리사무소로 연결해 드릴까요?" in runtime.receive("정전 공지 있나요?")
+        reply = runtime.receive("아니요.")
+    assert runtime.dialog.state == state
+    assert reply.endswith("더 도와드릴 일 있으세요?")
+    assert runtime.receive("네.") == "어떤 걸 도와드릴까요?"
+    progress = runtime.receive("누수 접수됐어요?")
+    assert "누수 건" in progress and "찾지 못했어요" not in progress
+    assert runtime.receive("소독 공지 알려 주세요.").startswith("공지를 읽어 드릴게요. 오늘 오후에 소독해요.")
+    runtime.finish()
+    with sessions() as db:
+        logs = db.scalars(select(CallTurn.state).where(CallTurn.call_id == runtime.call_id)).all()
+        assert "STATUS_LOOKUP" in logs and "NOTICE_LOOKUP" in logs
+        assert db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one() is not None
+
+
+def test_upstairs_leak_status_looks_only_at_the_callers_tickets(sessions):
+    with sessions.begin() as db:
+        caller = Household(building="101", unit="1203")
+        upstairs = Household(building="101", unit="1303")
+        db.add_all((caller, upstairs))
+        db.flush()
+        db.add_all((
+            Ticket(
+                household_id=caller.id, ticket_no=f"TEST-{uuid4().hex}", status="SCHEDULED",
+                location="주방", defect_type="누수", due_date=date(2026, 12, 23),
+                visit_at=datetime(2026, 12, 12, 5, tzinfo=UTC), received_at=NOW,
+            ),
+            Ticket(
+                household_id=upstairs.id, ticket_no=f"TEST-{uuid4().hex}", status="SCHEDULED",
+                location="거실", defect_type="누수", due_date=date(2026, 12, 23),
+                visit_at=datetime(2026, 12, 13, 5, tzinfo=UTC), received_at=NOW + timedelta(hours=1),
+            ),
+        ))
+        caller_id = caller.id
+
+    runtime = CallRuntime(sessions, Dialog(RuleAdapter()), f"test-{uuid4()}", caller_id, now=lambda: NOW)
+    runtime.start()
+    assert runtime.receive("위층에서 물 새는 거 접수됐어요?") == "주방 누수 건은 12월 12일 오후 2시에 방문 예정이에요."
+    assert runtime.receive("윗집 전화번호 알려 줘.").startswith("다른 댁 정보는 제가 알려 드릴 수 없어요.")
+    runtime.finish()
 
 
 @pytest.mark.parametrize("closing", ["끊을게요", "됐어요", "네, 고마워요.", "이 만 끊을게요"])
@@ -156,24 +255,37 @@ def test_reset_removes_only_finished_simulations_and_restores_seed(sessions):
         db.add_all(tickets)
         db.flush()
         log = SMSLog(ticket_id=tickets[0].id, kind="receipt")
+        demo_seed_sms = SMSLog(ticket_id=seed_ticket.id, kind="visit", status="SIMULATED")
+        actual_seed_sms = SMSLog(ticket_id=seed_ticket.id, kind="receipt", status="ACCEPTED")
         turn = CallTurn(call_id=simulated.id, speaker="hantong", text="가상 통화")
-        db.add_all([log, turn])
+        db.add_all([log, turn, demo_seed_sms, actual_seed_sms])
         db.flush()
         removed_call_id, kept_ids = simulated.id, (active.id, regular.id)
         removed_artifacts = (log.id, turn.id)
+        demo_seed_sms_id, actual_seed_sms_id = demo_seed_sms.id, actual_seed_sms.id
 
         assert delete_simulated_calls(db, complex_.id) == (1, 1)
         assert delete_simulated_calls(db, complex_.id) == (0, 0)
         assert make_tickets(db, addresses, rows, restore=True) == 1
+        clear_seed_sms(db, complex_.id, [key])
         db.refresh(seed_ticket)
         assert seed_ticket.status == "SCHEDULED" and seed_ticket.visit_at == datetime(2026, 12, 12, 5, tzinfo=UTC)
         assert db.get(Call, removed_call_id) is None and all(db.get(Call, id_) is not None for id_ in kept_ids)
         assert db.get(SMSLog, removed_artifacts[0]) is None and db.get(CallTurn, removed_artifacts[1]) is None
+        assert db.get(SMSLog, demo_seed_sms_id) is None and db.get(SMSLog, actual_seed_sms_id) is not None
 
 
 def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(sessions):
     adapter = CountingAdapter()
-    runtime = new_call(sessions, adapter=adapter)
+    with sessions.begin() as db:
+        complex_ = Complex(name="접수 문자 검증 단지", office_phone="010-0000-0000")
+        db.add(complex_)
+        db.flush()
+        home = Household(complex_id=complex_.id, building="101", unit="1203", mobile_phone="010-0000-1796")
+        db.add(home)
+        db.flush()
+        household_id = home.id
+    runtime = CallRuntime(sessions, Dialog(adapter), f"test-{uuid4()}", household_id, now=lambda: NOW)
     assert DEMO_UTTERANCES[0] == "물이 새요"
     assert DEMO_UTTERANCES[-2:] == ("아니 욕실 말고 주방", "네 맞아요")
 
@@ -191,7 +303,7 @@ def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(ses
     assert "욕실에서 어제부터 물이 샌다고 하셨어요." in lines[-3]
     assert lines[-2] == (
         "한통: 주방에서 어제부터 물이 샌다고 하셨어요. "
-        "가끔 한 방울씩 떨어지고, 근처에 전등이나 콘센트는 없다고 하셨어요. 맞으세요?"
+        "가끔 그렇고, 근처에 전등이나 콘센트는 없다고 하셨어요. 맞으세요? 맞으면 1번, 아니면 2번을 눌러 주세요."
     )
     assert "욕실" not in lines[-2]
     assert result.ticket_no not in lines[-1]
@@ -209,12 +321,16 @@ def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(ses
         assert record.location == "주방"
         assert record.started_at_raw == "어제부터"
         assert record.started_at == date(2026, 12, 7)
-        assert record.severity == "가끔 한 방울씩"
+        assert record.severity == "가끔"
         assert record.hazard_nearby == "없음"
         assert record.missing_fields == []
         assert record.urgent is False and record.hazard_type is None
         assert record.due_date == date(2026, 12, 23)
         assert record.idempotency_key == f"{runtime.call_id}:1"
+        sms = db.scalars(select(SMSLog).where(SMSLog.ticket_id == record.id)).one()
+        assert sms.status == "SIMULATED" and sms.to_number == "010-0000-1796" and sms.kind == "receipt"
+        assert f"접수번호 {record.ticket_no.rsplit('-', 1)[-1].lstrip('0')}\n" in sms.body
+        assert "관리사무소 010-0000-0000" in sms.body
         turns = db.scalars(
             select(CallTurn).where(CallTurn.call_id == runtime.call_id).order_by(CallTurn.seq)
         ).all()
@@ -236,10 +352,10 @@ def test_disconnect_without_agreement_saves_needs_info_after_complete_readback(s
 
 
 @pytest.mark.parametrize(
-    ("utterances", "reason"),
-    [(("물이 새요",), "disconnected"), (("물이 새요", "글쎄요", "잘 모르겠어요"), "retry_exceeded")],
+    ("utterances", "unverified"),
+    [(("물이 새요",), None), (("물이 새요", "글쎄요", "잘 모르겠어요"), {"location": "잘 모르겠어요"})],
 )
-def test_missing_details_save_needs_info(sessions, utterances, reason):
+def test_missing_details_save_needs_info(sessions, utterances, unverified):
     runtime = new_call(sessions)
     result, lines = play(runtime, utterances)
     assert result.status == "NEEDS_INFO"
@@ -247,7 +363,33 @@ def test_missing_details_save_needs_info(sessions, utterances, reason):
     with sessions() as db:
         ticket = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
         assert ticket.missing_fields == ["location", "started_at", "severity", "hazard_nearby"]
-        assert db.get(Call, runtime.call_id).handoff_reason == reason
+        assert ticket.unverified_slots == unverified
+        assert db.get(Call, runtime.call_id).handoff_reason == "disconnected"
+
+
+def test_two_missing_slot_answers_continue_and_save_without_handoff(sessions):
+    adapter = CountingAdapter()
+    adapter.uses_llm = True
+    runtime = new_call(sessions, adapter=adapter)
+    result, lines = play(runtime, (
+        "물이 새요", "글쎄요", "잘 모르겠어요", "어제부터 가끔 한 방울씩 떨어져요.",
+        "가까이에 전등이나 콘센트는 없어요.", "없습니다.",
+    ))
+    assert "한통: 언제부터 그랬어요?" in lines
+    assert result.status == "NEEDS_INFO" and runtime.take_handoff() is None
+    assert lines[-2].endswith("더 도와드릴 일 있으세요?")
+    assert "편안한 하루" in lines[-1]
+    with sessions() as db:
+        ticket = db.scalar(select(Ticket).where(Ticket.call_id == runtime.call_id))
+        assert ticket.missing_fields == ["location"]
+        assert ticket.unverified_slots == {"location": "잘 모르겠어요"}
+        assert ticket.severity == "가끔"
+        assert db.get(Call, runtime.call_id).transfer_target is None
+        assert db.scalar(select(CallTurn).where(CallTurn.call_id == runtime.call_id, CallTurn.tool_name == "handoff")) is None
+        assert db.scalars(select(CallTurn.llm_called).where(
+            CallTurn.call_id == runtime.call_id, CallTurn.speaker == "hantong",
+            CallTurn.llm_called.is_not(None),
+        ).order_by(CallTurn.seq)).all() == [False, True, True, False, False, False]
 
 
 def test_rejecting_readback_requires_a_fresh_confirmation(sessions):
@@ -256,6 +398,20 @@ def test_rejecting_readback_requires_a_fresh_confirmation(sessions):
     assert result.status == "NEEDS_INFO"
     assert lines[-2] == "한통: 어느 부분을 고칠까요?"
     assert all("접수됐어요" not in line for line in lines)
+
+
+@pytest.mark.parametrize("decline", ["없어요", "없습니다.", "아니요", "괜찮아요", "됐어요"])
+def test_declining_more_help_plays_farewell_and_closes(sessions, decline):
+    runtime = new_call(sessions)
+    saved, lines = play(runtime, (*DEMO_UTTERANCES, decline, "다음 턴은 듣지 않아요"))
+    assert saved.status == "RECEIVED"
+    assert lines[-2].endswith("더 도와드릴 일 있으세요?")
+    assert lines[-1] == "한통: 네, 전화 주셔서 고마워요. 편안한 하루 보내세요."
+    with sessions() as db:
+        assert db.get(Call, runtime.call_id).ended_at == NOW
+        assert db.scalars(select(CallTurn.text).where(
+            CallTurn.call_id == runtime.call_id, CallTurn.speaker == "resident",
+        ).order_by(CallTurn.seq)).all() == [*DEMO_UTTERANCES, decline]
 
 
 def test_replaying_same_call_does_not_change_or_duplicate_saved_ticket(sessions):
@@ -285,6 +441,101 @@ def test_undated_expression_and_unknown_hazard_can_be_confirmed(sessions):
         assert ticket.started_at is None
         assert ticket.hazard_nearby == "모르겠다"
         assert ticket.needs_site_check is True
+
+
+@pytest.mark.parametrize(("nearby_answer", "contact_answer", "urgent"), [
+    ("네", "네, 맞아요.", True),
+    ("있어요", "네, 닿아요.", True),
+    ("있는 것 같아요", "아니요.", False),
+    ("있어요", "아니요, 물은 닿지 않아요.", False),
+    ("있어요", "콘센트에 물은 안 닿는데 천장에서 새요.", False),
+])
+def test_electrical_question_checks_contact_before_leak_intake_continues(sessions, nearby_answer, contact_answer, urgent):
+    adapter = CountingAdapter()
+    runtime = new_call(sessions, adapter=adapter)
+    runtime.start()
+    runtime.receive(DEMO_UTTERANCES[0])
+    assert runtime.receive(DEMO_UTTERANCES[1]) == "가까이에 전등이나 콘센트가 있나요?"
+    states = list(adapter.states)
+    assert runtime.receive(nearby_answer) == "물이 전등이나 콘센트에 닿는다는 말씀이세요?"
+    assert runtime.saved is None and runtime.dialog.slots.hazard_nearby is None
+    response = runtime.receive(contact_answer)
+    assert adapter.states == states
+    event = runtime.take_handoff()
+    if urgent:
+        assert response.startswith("물이 고인 곳에서 떨어져 주세요.")
+        assert event is not None and event.active_call and event.hazard_type == "water_electric"
+    else:
+        assert "근처에 전등이나 콘센트가 있다고 하셨어요." in response
+        assert runtime.saved is None and event is None
+        runtime.receive("네, 맞아요.")
+    runtime.finish()
+    with sessions() as db:
+        ticket = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
+        assert ticket.urgent is urgent
+        assert ticket.hazard_type == ("water_electric" if urgent else None)
+        assert ticket.status == ("NEEDS_INFO" if urgent else "RECEIVED")
+        if not urgent:
+            assert ticket.hazard_nearby == "있음"
+
+
+@pytest.mark.parametrize(("report", "urgent"), [
+    ("주방 천장에서 물이 새요, 전등 바로 옆이에요.", True),
+    ("천장에서 물이 새는데 전등 쪽이에요.", True),
+    ("물이 새는데 콘센트는 없어요.", False),
+])
+def test_electrical_fixtures_in_the_following_clause_change_leak_routing(sessions, report, urgent):
+    runtime = new_call(sessions)
+    turns = (report,) if urgent else (
+        report, "욕실에서 어제부터 가끔 떨어져요.", "네, 맞아요.",
+    )
+    result, lines = play(runtime, turns)
+    assert result.status == ("NEEDS_INFO" if urgent else "RECEIVED")
+    assert ("지금 관리사무소로 연결해 드릴게요." in lines[-1]) is urgent
+    with sessions() as db:
+        ticket = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
+        assert ticket.urgent is urgent and ticket.hazard_type == ("water_electric" if urgent else None)
+        if not urgent:
+            assert ticket.hazard_nearby == "없음"
+
+
+@pytest.mark.parametrize(("prefix", "kind"), [
+    (("가수 냄새가 나요.",), "gas_leak"),
+    (("가스 냄새가 안 나요.",), "gas_leak"),
+    ((*DEMO_UTTERANCES[:2], "있어요."), "water_electric"),
+])
+def test_requesting_a_person_during_hazard_confirmation_transfers_as_urgent(sessions, prefix, kind):
+    runtime = new_call(sessions)
+    runtime.start()
+    for spoken in prefix:
+        runtime.receive(spoken)
+    assert runtime.hazards.pending is not None
+    response = runtime.receive("사람이랑 통화할래요.")
+    assert response.endswith("지금 관리사무소로 연결해 드릴게요.")
+    event = runtime.take_handoff()
+    assert event is not None and event.active_call
+    assert (event.reason, event.target, event.hazard_type) == ("hazard", "office", kind)
+    runtime.finish()
+    with sessions() as db:
+        call = db.get(Call, runtime.call_id)
+        ticket = db.scalars(select(Ticket).where(Ticket.call_id == call.id)).one()
+        assert (ticket.status, ticket.urgent, ticket.hazard_type) == ("NEEDS_INFO", True, kind)
+        assert (call.handoff_reason, call.transfer_target) == ("hazard", "office")
+        stored_event = db.scalars(
+            select(CallTurn).where(CallTurn.call_id == call.id, CallTurn.tool_name == "handoff")
+        ).one()
+        assert stored_event.id == event.id
+
+
+def test_handoff_after_cleared_contact_preserves_nonurgent_fixture_presence(sessions):
+    runtime = new_call(sessions)
+    result, _ = play(runtime, (*DEMO_UTTERANCES[:2], "있어요", "아니요", "관리사무소 바꿔 줘"))
+    assert result.status == "NEEDS_INFO"
+    with sessions() as db:
+        call = db.get(Call, runtime.call_id)
+        ticket = db.scalars(select(Ticket).where(Ticket.call_id == call.id)).one()
+        assert (ticket.urgent, ticket.hazard_type, ticket.hazard_nearby) == (False, None, "있음")
+        assert (call.handoff_reason, call.transfer_target) == ("user_request", "office")
 
 
 def test_risk_check_sees_raw_text_before_redaction_and_bypasses_adapter(sessions):
@@ -452,7 +703,7 @@ def test_each_other_hazard_speaks_briefly_then_requests_office_handoff(sessions,
 def test_verified_safety_denial_resumes_the_original_as_request(sessions):
     adapter = CountingAdapter()
     runtime = new_call(sessions, adapter=adapter)
-    result, lines = play(runtime, ("가스 냄새는 안 나는데, 가스레인지 불이 잘 안 붙어요.", "네, 안 나요."))
+    result, lines = play(runtime, ("가스 냄새는 안 나요. 가스레인지 불이 잘 안 붙어요.", "네, 안 나요."))
     assert lines[1] == "한통: 가스 냄새는 안 나시는 거죠?"
     assert lines[2] == "한통: 집 안 어디에서 그래요?"
     assert adapter.states == [DialogState.INTENT]
@@ -460,3 +711,13 @@ def test_verified_safety_denial_resumes_the_original_as_request(sessions):
     with sessions() as db:
         call = db.get(Call, runtime.call_id)
         assert call.handoff_reason == "disconnected"
+
+
+def test_explicitly_denied_hazard_continues_with_actual_symptom(sessions):
+    runtime = new_call(sessions)
+    result, lines = play(runtime, ("가스 냄새는 안 나는데 욕실 아래에서 소리가 나요.",))
+    assert lines[1] == "한통: 언제부터 그랬어요?"
+    assert runtime.take_handoff() is None and result.status == "NEEDS_INFO"
+    with sessions() as db:
+        ticket = db.scalar(select(Ticket).where(Ticket.call_id == runtime.call_id))
+        assert (ticket.urgent, ticket.location, ticket.symptom) == (False, "욕실 바닥", "소리 남")
