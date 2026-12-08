@@ -1,0 +1,27 @@
+- id: fire_smoke
+  category: 화재
+  patterns: [불이 났, 불 났, 불이 안 났, 화재, 연기, 타고 있]
+  require_any: []
+  confirmation: 연기나 불은 없다는 말씀이세요?
+  message: 연기나 불이 나면 안전한 곳으로 대피해서 119에 신고해 주세요.
+
+- id: gas_leak
+  category: 가스
+  patterns: [가스 냄새, 가스가 새, 가스 새, 가스가 안 새, 냄새가 이상, 이상한 냄새, LPG, 도시가스]
+  require_any: []
+  confirmation: 가스 냄새는 안 나시는 거죠?
+  message: 전기 스위치를 만지거나 불을 피우지 마세요. 밖으로 나가 안전한 곳에서 가스 공급업체에 연락해 주세요.
+
+- id: electric
+  category: 전기
+  patterns: [누전, 감전, 찌릿, 스파크, 불꽃, 타는 냄새, 차단기가 계속]
+  require_any: []
+  confirmation: 말씀하신 전기 위험은 없다는 말씀이세요?
+  message: 전기 설비를 만지지 말고 그곳에서 떨어져 주세요.
+
+- id: water_electric
+  category: 누수+전기
+  patterns: [물, 누수, 물방울, 물이 새, 물이 흘러, 물이 떨어, 물이 안 닿, 물이 닿, 물이 들어, 물 들어]
+  require_any: [콘센트, 전등, 조명, 스위치, 두꺼비집, 멀티탭]
+  confirmation: null
+  message: 물이 전기 설비에 닿으면 위험할 수 있어요. 그쪽을 만지지 말고 떨어져 주세요.

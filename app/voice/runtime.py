@@ -6,11 +6,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.actions.handoff import record_handoff
 from app.actions.tickets import SavedTicket, save_ticket
-from app.db.models import Call, CallTurn
-from app.dialog.state_machine import Dialog, Turn
+from app.db.models import Call, CallTurn, Household
+from app.dialog.state_machine import CONFIRMED, REJECTED, Dialog, SaveRequest, Turn
 from app.dialog.templates import receipt_confirmation
 from app.llm.contracts import DialogState
+from app.safety.hazards import WATER_CONTACT, HazardGate, RiskAction
+from app.safety.privacy import PrivacyDecision, inspect_privacy
 from app.voice.channels import CallChannel
 
 
@@ -23,16 +26,16 @@ class CallRuntime:
         household_id: int | None = None,
         *,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        check_risk: Callable[[str], str | None] = lambda _text: None,
-        redact: Callable[[str], str] = lambda text: text,
     ) -> None:
         self.sessions = sessions
         self.dialog = dialog
         self.provider_call_id = provider_call_id
         self.household_id = household_id
         self.now = now
-        self.check_risk = check_risk
-        self.redact = redact
+        self.hazards = HazardGate()
+        self.verified_home: tuple[str, str] | None = None
+        self._deferred: PrivacyDecision | None = None
+        self._office_offered = False
         self.call_id: int | None = None
         self.saved: SavedTicket | None = None
         self.closed = False
@@ -52,34 +55,91 @@ class CallRuntime:
                 .on_conflict_do_nothing(index_elements=[Call.provider_call_id])
                 .returning(Call.id)
             )
-            call_id = new_id or db.scalar(
-                select(Call.id).where(Call.provider_call_id == self.provider_call_id)
-            )
+            call = db.scalars(
+                select(Call).where(Call.provider_call_id == self.provider_call_id)
+            ).one()
+            household = db.get(Household, call.household_id) if call.household_id is not None else None
+            verified_home = (household.building, household.unit) if household else None
+            call_id = call.id
             if new_id is not None:
                 db.add(CallTurn(call_id=new_id, seq=1, speaker="hantong", text=greeting, state="GREETING"))
         self.call_id = call_id
+        self.verified_home = verified_home
         return greeting
 
     def receive(self, raw: str) -> str:
         if self.closed:
             return ""
-        risk_message = self.check_risk(raw)
-        text = self.redact(raw).strip()
-        if risk_message is None and not text:
+        water_context = self.dialog.checking_water_near_electricity or (
+            self.dialog.slots.defect_type == "누수" and bool(WATER_CONTACT.search(raw))
+        )
+        risk = self.hazards.inspect(raw, water_context=water_context)
+        private = inspect_privacy(raw, self.verified_home)
+        text = private.text
+        if risk is None and not text:
             return ""
-        decision = self.dialog.safety_handoff(risk_message) if risk_message else self.dialog.turn(text)
-        reply = self._apply(decision, text)
+        log_state = None
+        hazard = None
+        hazard_utterance = None
+        if risk and risk.action == RiskAction.HANDOFF:
+            if self._deferred is not None:
+                hazard_utterance = f"{self._deferred.text} / {text}"
+            self._deferred = None
+            self._office_offered = False
+            hazard = risk.rule.category
+            decision = self.dialog.safety_handoff(risk.rule.message)
+        elif risk and risk.action == RiskAction.CONFIRM:
+            self._deferred = private
+            self._office_offered = False
+            log_state = DialogState.SAFETY
+            decision = Turn(risk.rule.confirmation or "")
+        else:
+            if risk and risk.action == RiskAction.CLEARED:
+                deferred, self._deferred = self._deferred, None
+                if private.action is None and deferred is not None:
+                    private = deferred
+            if private.action is not None:
+                self._office_offered = private.offers_office
+                log_state = "PRIVACY"
+                decision = Turn(private.message)
+            elif risk and risk.action == RiskAction.NO_CONTACT and self.dialog.checking_water_near_electricity:
+                decision = self.dialog.accept_no_water_contact()
+            else:
+                decision = self._normal_turn(private.text)
+        reply = self._apply(decision, text, log_state=log_state, hazard=hazard, hazard_utterance=hazard_utterance)
         self.dialog.history.append((text, reply))
         return reply
 
     def finish(self) -> None:
         if not self.closed:
-            self._apply(self.dialog.finish())
+            turn = self.dialog.finish()
+            if self.hazards.pending is not None:
+                self._apply(
+                    Turn(save=SaveRequest(agreed=False, handoff_reason="hazard", target="agent")),
+                    hazard=self.hazards.pending.category,
+                    hazard_utterance=self._deferred.text if self._deferred is not None else None,
+                )
+            else:
+                self._apply(turn)
 
-    def _apply(self, turn: Turn, resident_text: str | None = None) -> str:
+    def _normal_turn(self, text: str) -> Turn:
+        if self._office_offered:
+            self._office_offered = False
+            answer = text.rstrip(" .!?。？！")
+            if answer in CONFIRMED:
+                return self.dialog.handoff("privacy_request", target="office")
+            if answer in REJECTED or answer == "괜찮아요":
+                return self.dialog.resume()
+        return self.dialog.turn(text)
+
+    def _apply(
+        self, turn: Turn, resident_text: str | None = None, *, log_state: str | None = None,
+        hazard: str | None = None, hazard_utterance: str | None = None,
+    ) -> str:
         if self.call_id is None:
             raise RuntimeError("Start the call before applying a turn")
         closing = self.dialog.state == DialogState.CLOSING
+        state_before_save = self.dialog.state
         reply, saved = turn.text, None
         try:
             with self.sessions.begin() as db:
@@ -89,15 +149,26 @@ class CallRuntime:
                         db, call, 1, self.dialog.slots, agreed=turn.save.agreed, received_at=self.now(),
                     )
                     received = saved.status == "RECEIVED"
-                    if not saved.reused:
+                    if turn.save.target and turn.save.handoff_reason:
+                        record_handoff(
+                            call, turn.save.handoff_reason, turn.save.target, self.dialog.slots,
+                            self.verified_home, hazard=hazard, utterance=hazard_utterance or resident_text,
+                        )
+                    elif not saved.reused:
                         call.outcome = "ticket" if received else "handoff"
                         call.handoff_reason = None if received else turn.save.handoff_reason
                     if not closing:
-                        self.dialog.state = DialogState.AS_SAVED if received else DialogState.HANDOFF
-                        if received:
+                        if turn.save.target:
+                            self.dialog.state = DialogState.HANDOFF
+                            target = "상담원에게" if turn.save.target == "agent" else "관리사무소에"
+                            handoff = f"{target} 확인 요청을 남겼어요."
+                            reply = f"{reply} {handoff}" if reply else handoff
+                        elif received:
+                            self.dialog.state = DialogState.AS_SAVED
                             reply = receipt_confirmation(saved.ticket_no, saved.due_date)
-                        elif not reply:
-                            reply = "담당자가 확인할 수 있게 남겼어요."
+                        else:
+                            self.dialog.state = DialogState.HANDOFF
+                            reply = reply or "담당자가 확인할 수 있게 남겼어요."
                 if closing:
                     call.ended_at = call.ended_at or self.now()
                     call.outcome = call.outcome or "abandoned"
@@ -106,17 +177,21 @@ class CallRuntime:
                 if resident_text:
                     seq += 1
                     db.add(
-                        CallTurn(call_id=call.id, seq=seq, speaker="resident", text=resident_text, state=self.dialog.state)
+                        CallTurn(call_id=call.id, seq=seq, speaker="resident", text=resident_text, state=log_state or state_before_save)
                     )
                 if reply:
                     db.add(
-                        CallTurn(call_id=call.id, seq=seq + 1, speaker="hantong", text=reply, state=self.dialog.state)
+                        CallTurn(call_id=call.id, seq=seq + 1, speaker="hantong", text=reply, state=log_state or self.dialog.state)
                     )
         except SQLAlchemyError:
             if turn.save is None:
                 raise
             self.dialog.state = DialogState.HANDOFF
-            reply, saved = "접수가 잘 안 됐어요. 담당자 확인이 필요해요.", None
+            if turn.save.target:
+                reply = f"{turn.text} 인계 요청을 남기지 못했어요.".strip()
+            else:
+                reply = "접수가 잘 안 됐어요. 담당자 확인이 필요해요."
+            saved = None
 
         self.closed = closing
         self.saved = saved or self.saved

@@ -1,3 +1,4 @@
+import re
 from collections import deque
 from dataclasses import dataclass
 from typing import cast
@@ -30,12 +31,15 @@ QUESTIONS = {
         "전등이나 콘센트가 가까운지 모르시면 모른다고 말씀해 주세요.",
     ),
 }
+LEAK_LOCATION = "물이 어디에서 새나요? 욕실, 주방, 베란다처럼 말씀해 주세요."
+AGENT_REQUEST = re.compile(r"(?:상담원|담당자)(?:께|한테|에게|로|과|랑|하고)?\s*(?:연결|통화)")
 
 
 @dataclass(frozen=True)
 class SaveRequest:
     agreed: bool
     handoff_reason: str | None = None
+    target: str | None = None
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,8 @@ class Dialog:
         answer = text.strip().rstrip(" .!?。？！")
         if answer in END:
             return self.finish()
+        if AGENT_REQUEST.search(answer) and not re.search(r"하지 마|않|싫|필요 없", answer):
+            return self.handoff("user_request")
         if self.state in (DialogState.AS_SAVED, DialogState.HANDOFF):
             return Turn("이번 요청은 처리가 끝났어요.")
 
@@ -86,6 +92,8 @@ class Dialog:
             intent = cast(IntentOutput, result)
             if intent.intent == "end":
                 return self.finish()
+            if intent.intent == "agent":
+                return self.handoff("user_request")
             if intent.intent != "as_report":
                 return Turn("집 안에서 불편한 곳이 있으면 말씀해 주세요.")
             self.slots = self.slots.merge(intent.slots)
@@ -105,7 +113,26 @@ class Dialog:
 
     def safety_handoff(self, message: str) -> Turn:
         self.state = DialogState.SAFETY
-        return Turn(message, SaveRequest(agreed=False, handoff_reason="hazard"))
+        return Turn(message, SaveRequest(agreed=False, handoff_reason="hazard", target="agent"))
+
+    @property
+    def checking_water_near_electricity(self) -> bool:
+        return (
+            self.state == DialogState.AS_INTAKE
+            and self.slots.defect_type == "누수"
+            and self._question == "hazard_nearby"
+        )
+
+    def accept_no_water_contact(self) -> Turn:
+        self.slots = self.slots.merge(Slots(hazard_nearby="없음"))
+        return self._ask_missing()
+
+    def resume(self) -> Turn:
+        if self.state == DialogState.AS_CONFIRM:
+            return Turn(readback(self.slots) if self._awaiting_agreement else "어느 부분을 고칠까요?")
+        if self.state == DialogState.AS_INTAKE and self._question is not None:
+            return Turn(self._question_text(self._question))
+        return Turn("어떤 도움이 필요하세요?")
 
     def finish(self) -> Turn:
         save = None
@@ -132,14 +159,19 @@ class Dialog:
         self._failures = self._failures + 1 if self._question == field else 0
         self._question = field
         if self._failures >= 2:
-            return self._handoff()
-        return Turn(QUESTIONS[field][self._failures])
+            return self.handoff("retry_exceeded")
+        return Turn(self._question_text(field))
+
+    def _question_text(self, field: str) -> str:
+        if field == "location" and self._failures == 0 and self.slots.defect_type == "누수":
+            return LEAK_LOCATION
+        return QUESTIONS[field][self._failures]
 
     def _ask_correction(self) -> Turn:
         self._awaiting_agreement = False
         self._failures += 1
         if self._failures >= 2:
-            return self._handoff()
+            return self.handoff("retry_exceeded")
         return Turn("어느 부분을 고칠까요?")
 
     def _confirm(self) -> Turn:
@@ -147,6 +179,6 @@ class Dialog:
             return Turn(save=SaveRequest(agreed=True))
         return self._ask_correction()
 
-    def _handoff(self) -> Turn:
+    def handoff(self, reason: str, *, target: str = "agent") -> Turn:
         self.state = DialogState.HANDOFF
-        return Turn(save=SaveRequest(agreed=False, handoff_reason="retry_exceeded"))
+        return Turn(save=SaveRequest(agreed=False, handoff_reason=reason, target=target))

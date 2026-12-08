@@ -43,6 +43,15 @@ docker compose run --rm -e LLM_PROVIDER=rule app pytest -q
 
 기본값은 `LLM_PROVIDER=rule`이다. 실제 OpenAI API를 사용하려면 저장소 루트의 `.env`에 `LLM_PROVIDER=openai`, 사용 가능한 `LLM_MODEL`, `LLM_API_KEY`를 설정한다. API에는 현재 발화·슬롯과 최근 최대 4턴이 전송되므로 이 단계의 시뮬레이터에는 가상 데이터만 입력한다.
 
+## 위험 인계와 개인정보 거절
+
+```powershell
+docker compose run --rm -e LLM_PROVIDER=rule app python -m app.voice.text_simulator --guard-demo hazard
+docker compose run --rm -e LLM_PROVIDER=rule app python -m app.voice.text_simulator --guard-demo privacy
+```
+
+위험 표현은 원문에서 먼저 검사한다. 안전 안내와 함께 상담원 인계 요청을 DB에 남긴다. 다른 세대 정보는 조회 없이 거절하고 민감 번호는 기록 전에 가린다. 텍스트 모드에서는 전화 연결이나 문자를 보내지 않는다. 안전 문구는 시연용이다. [한국가스안전공사](https://www.kgs.or.kr/kgs/abad/view.do) · [국민안전24 전기·가스](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=electircGasAccident&menuSn=4) · [국민안전24 화재](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=fires&menuSn=4)
+
 ## 기준 문서 동기화
 
 원본을 수정한 뒤 저장소 루트에서 실행한다. `docs/`의 네 기준 문서를 상위 `SVC_Seoul_AI` 폴더의 원본으로 덮어쓴다.

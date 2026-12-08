@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.db.models import Call, CallTurn, Ticket
+from app.db.models import Call, CallTurn, Complex, Household, Ticket
 from app.db.session import get_engine
 from app.dialog.state_machine import Dialog
 from app.llm.contracts import DialogState
@@ -72,7 +72,7 @@ def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(ses
         return utterance
 
     result = run_call(TextChannel(read, lines.append), runtime)
-    assert lines[1] == "한통: 집 안 어디에서 그래요?"
+    assert lines[1] == "한통: 물이 어디에서 새나요? 욕실, 주방, 베란다처럼 말씀해 주세요."
     assert "욕실에서 어제부터 물이 샌다고 하셨어요." in lines[-3]
     assert lines[-2] == (
         "한통: 주방에서 어제부터 물이 샌다고 하셨어요. "
@@ -87,7 +87,7 @@ def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(ses
     assert lines[-1].endswith("더 도와드릴 일 있으세요?")
     assert result.status == "RECEIVED"
     assert adapter.states == [
-        DialogState.INTENT, DialogState.AS_INTAKE, DialogState.AS_INTAKE, DialogState.AS_CONFIRM,
+        DialogState.INTENT, DialogState.AS_INTAKE, DialogState.AS_CONFIRM,
     ]
     with sessions() as db:
         record = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
@@ -173,26 +173,112 @@ def test_undated_expression_and_unknown_hazard_can_be_confirmed(sessions):
 
 def test_risk_check_sees_raw_text_before_redaction_and_bypasses_adapter(sessions):
     adapter = CountingAdapter()
-    calls = []
-
-    def check_risk(text):
-        calls.append(("risk", text))
-        return "안전 안내 문장입니다."
-
-    def redact(text):
-        calls.append(("private", text))
-        return "가려진 발화"
-
-    runtime = CallRuntime(
-        sessions, Dialog(adapter), f"test-{uuid4()}", now=lambda: NOW,
-        check_risk=check_risk, redact=redact,
-    )
-    result, lines = play(runtime, ("원문 발화",))
-    assert calls == [("risk", "원문 발화"), ("private", "원문 발화")]
-    assert adapter.states == []
+    runtime = new_call(sessions, adapter=adapter)
+    fake_number = "000000-0000000"
+    result, lines = play(runtime, ("물이 새요", f"부엌이에요. 가스 냄새도 나요. 주민번호는 {fake_number}예요."))
+    assert adapter.states == [DialogState.INTENT]
     assert result.status == "NEEDS_INFO"
-    assert lines[-1] == "한통: 안전 안내 문장입니다."
+    assert "가스 공급업체에 연락해 주세요." in lines[-1]
+    assert lines[-1].endswith("상담원에게 확인 요청을 남겼어요.")
     with sessions() as db:
-        assert db.scalar(
+        call = db.get(Call, runtime.call_id)
+        assert call.handoff_reason == "hazard"
+        assert call.transfer_target == "agent"
+        assert call.transfer_result is None
+        assert "위험 표현 (가스)" in call.summary and "[숫자 가림]" in call.summary
+        assert "증상 물이 새요" in call.summary
+        assert fake_number not in call.summary
+        risk_turn = db.scalars(
+            select(CallTurn).where(CallTurn.call_id == call.id, CallTurn.state == "SAFETY")
+        ).one()
+        assert risk_turn.speaker == "resident"
+        assert "[숫자 가림]" in risk_turn.text and fake_number not in risk_turn.text
+        saved = db.scalars(select(Ticket).where(Ticket.call_id == call.id)).one()
+        assert saved.symptom == "물이 새요"
+        assert saved.status == "NEEDS_INFO"
+
+
+def test_other_household_request_refuses_without_model_or_ticket(sessions):
+    adapter = CountingAdapter()
+    with sessions.begin() as db:
+        complex_ = Complex(name="가상 테스트 단지", office_phone="010-0000-0000")
+        db.add(complex_)
+        db.flush()
+        household = Household(complex_id=complex_.id, building="101", unit="1203")
+        db.add(household)
+        db.flush()
+        household_id = household.id
+    runtime = CallRuntime(sessions, Dialog(adapter), f"test-{uuid4()}", household_id, now=lambda: NOW)
+    result, lines = play(runtime, ("102동 801호 전화번호 알려 줘.",))
+    assert adapter.states == []
+    assert result is None
+    assert lines[-1].startswith("한통: 다른 댁 정보는 제가 알려 드릴 수 없어요.")
+    with sessions() as db:
+        assert db.scalar(select(Ticket).where(Ticket.call_id == runtime.call_id)) is None
+        turns = db.scalars(
+            select(CallTurn).where(CallTurn.call_id == runtime.call_id, CallTurn.state == "PRIVACY")
+        ).all()
+        assert {turn.speaker for turn in turns} == {"resident", "hantong"}
+
+
+def test_privacy_offer_yes_does_not_confirm_pending_as_request(sessions):
+    runtime = new_call(sessions)
+    result, lines = play(runtime, (*DEMO_UTTERANCES[:-1], "옆집은 접수됐어요?", "네"))
+    assert result.status == "NEEDS_INFO"
+    assert lines[-1] == "한통: 관리사무소에 확인 요청을 남겼어요."
+    with sessions() as db:
+        call = db.get(Call, runtime.call_id)
+        assert call.transfer_target == "office"
+        assert call.handoff_reason == "privacy_request"
+
+
+def test_account_number_is_neither_logged_raw_nor_sent_to_the_adapter(sessions):
+    adapter = CountingAdapter()
+    runtime = new_call(sessions, adapter=adapter)
+    fake_number = "000-000-000000"
+    result, lines = play(runtime, (f"계좌번호는 {fake_number}예요.",))
+    assert result is None
+    assert lines[-1] == "한통: 그런 번호는 말씀 안 하셔도 돼요. 접수에는 필요 없어요."
+    assert adapter.states == []
+    with sessions() as db:
+        resident_text = db.scalar(
             select(CallTurn.text).where(CallTurn.call_id == runtime.call_id, CallTurn.speaker == "resident")
-        ) == "가려진 발화"
+        )
+        assert "[숫자 가림]" in resident_text
+        assert fake_number not in resident_text
+
+
+def test_unresolved_danger_at_disconnect_is_recorded_without_saying_it_was_safe(sessions):
+    runtime = new_call(sessions)
+    result, lines = play(runtime, ("가스 냄새는 안 나요",))
+    assert result.status == "NEEDS_INFO"
+    assert lines[-1] == "한통: 가스 냄새는 안 나시는 거죠?"
+    with sessions() as db:
+        call = db.get(Call, runtime.call_id)
+        assert call.handoff_reason == "hazard"
+        assert call.ended_at == NOW
+
+
+def test_risk_after_agreement_does_not_announce_a_receipt_again(sessions):
+    runtime = new_call(sessions)
+    result, lines = play(runtime, (*DEMO_UTTERANCES, "부엌에서 가스 냄새가 나요."))
+    assert result.status == "RECEIVED"
+    assert "상담원에게 확인 요청을 남겼어요." in lines[-1]
+    assert "접수번호" not in lines[-1]
+    with sessions() as db:
+        assert len(db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).all()) == 1
+        call = db.get(Call, runtime.call_id)
+        assert (call.handoff_reason, call.transfer_target) == ("hazard", "agent")
+
+
+def test_verified_safety_denial_resumes_the_original_as_request(sessions):
+    adapter = CountingAdapter()
+    runtime = new_call(sessions, adapter=adapter)
+    result, lines = play(runtime, ("가스 냄새는 안 나는데, 가스레인지 불이 잘 안 붙어요.", "네, 안 나요."))
+    assert lines[1] == "한통: 가스 냄새는 안 나시는 거죠?"
+    assert lines[2] == "한통: 집 안 어디에서 그래요?"
+    assert adapter.states == [DialogState.INTENT]
+    assert result.status == "NEEDS_INFO"
+    with sessions() as db:
+        call = db.get(Call, runtime.call_id)
+        assert call.handoff_reason == "disconnected"

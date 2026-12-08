@@ -7,6 +7,7 @@ WORKDIR /hantong
 COPY pyproject.toml .
 COPY app app
 COPY seed seed
+COPY rules rules
 RUN pip install --no-cache-dir ".[test]"
 
 COPY alembic.ini .

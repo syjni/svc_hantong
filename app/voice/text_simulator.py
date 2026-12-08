@@ -18,11 +18,17 @@ DEMO_UTTERANCES = (
     "아니 욕실 말고 주방",
     "네 맞아요",
 )
+GUARD_DEMOS = {
+    "hazard": ("부엌에서 가스 냄새가 나요.",),
+    "privacy": ("옆집은 접수됐어요? 전화번호도 알려 주세요.",),
+}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="한통 텍스트 통화 시뮬레이터")
-    parser.add_argument("--demo", action="store_true", help="고정 누수 접수 시나리오 실행")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--demo", action="store_true", help="고정 누수 접수 시나리오 실행")
+    modes.add_argument("--guard-demo", choices=GUARD_DEMOS, help="위험 인계 또는 개인정보 거절 시나리오 실행")
     args = parser.parse_args()
     try:
         adapter = build_adapter()
@@ -43,13 +49,20 @@ def main() -> None:
             print(f"입주민: {line}")
         return line
 
-    script = iter(DEMO_UTTERANCES)
-    channel = TextChannel(demo_input if args.demo else lambda: input("입주민: "))
+    demo_lines = DEMO_UTTERANCES if args.demo else GUARD_DEMOS.get(args.guard_demo)
+    script = iter(demo_lines or ())
+    channel = TextChannel(demo_input if demo_lines else lambda: input("입주민: "))
     runtime = CallRuntime(sessions, Dialog(adapter), f"text-{uuid4()}", household)
     saved = run_call(channel, runtime)
     if saved:
         print(f"[DB] {saved.status}")
+    elif args.guard_demo == "privacy":
+        print("[DB] 접수 기록 없음")
     if args.demo and (saved is None or saved.status != "RECEIVED"):
+        raise SystemExit(1)
+    if args.guard_demo == "hazard" and (saved is None or saved.status != "NEEDS_INFO"):
+        raise SystemExit(1)
+    if args.guard_demo == "privacy" and saved is not None:
         raise SystemExit(1)
 
 
