@@ -3,6 +3,12 @@
 {% block title %}확장 요청{% endblock %}
 {% block content %}
   <header class="page-heading"><h1>확장 요청</h1></header>
+  <nav class="request-kinds" aria-label="확장 요청 유형">
+    <a href="/staff/requests"{% if not selected_kind %} aria-current="page"{% endif %}>전체</a>
+    {% for kind, label in kinds.items() %}
+      <a href="/staff/requests?kind={{ kind }}"{% if selected_kind == kind %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
   <ul class="notice-list" aria-label="확장 요청 목록">
     {% for item, home in rows %}
       <li class="panel notice-card">
@@ -11,7 +17,7 @@
           <span>{{ residence(home) }}</span>
         </div>
         <h2>{{ facilities.get(item.resource, item.resource) }}</h2>
-        <p><strong>{{ item.scheduled_at|local_time }}</strong></p>
+        <p><strong>{{ item.scheduled_at|local_time if item.kind == 'reservation' else item.scheduled_at|local_time('%Y.%m.%d') }}</strong></p>
         {% if item.detail %}<p>{{ item.detail }}</p>{% endif %}
         {% if item.sms_status %}
           <details>

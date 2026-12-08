@@ -65,6 +65,7 @@ nav a {
 }
 nav a:hover { background: var(--page); }
 nav a[aria-current] { color: var(--blue-dark); background: var(--blue-light); }
+.request-kinds { flex-wrap: wrap; margin: 0 0 16px; }
 
 main.frame { padding-block: 42px 64px; }
 .page-heading { margin-bottom: 25px; }

@@ -44,7 +44,11 @@ def save_extension(db: Session, call: Call, submission: ExtensionSubmission, now
     if existing := db.scalar(select(ExtensionRequest).where(ExtensionRequest.idempotency_key == key)):
         return existing
     home = db.get(Household, call.household_id) if call.household_id is not None else None
-    if home is None or home.complex_id is None or submission.scheduled_at <= now:
+    if home is None or home.complex_id is None:
+        return None
+    if submission.kind == "reservation" and submission.scheduled_at <= now:
+        return None
+    if submission.kind == "service" and submission.scheduled_at.astimezone(KST).date() < now.astimezone(KST).date():
         return None
     request = ExtensionRequest(
         idempotency_key=key, call_id=call.id, household_id=home.id, kind=submission.kind, resource=submission.resource,

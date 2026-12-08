@@ -21,6 +21,7 @@ from app.voice.runtime import CallRuntime
 
 NOW = datetime(2026, 12, 8, 10, tzinfo=KST)
 BOOK = "내일 오전에 헬스장 예약하고 싶어요."
+SERVICE = "모레에 청소 업체 연결해 주세요."
 
 
 @pytest.fixture
@@ -143,6 +144,10 @@ def test_staff_list_displays_reservation_and_mock_message(context, monkeypatch):
     call = new_call(context)
     call.receive(BOOK)
     call.receive("네.")
+    service = new_call(context)
+    service.receive(SERVICE)
+    service.receive("욕실 청소요.")
+    service.receive("네.")
 
     def db_override():
         with context[0]() as db:
@@ -157,5 +162,47 @@ def test_staff_list_displays_reservation_and_mock_message(context, monkeypatch):
             listing = client.get("/staff/requests")
             assert listing.status_code == 200 and "보낸 문자 · 모의 발송" in listing.text
             assert "헬스장" in listing.text and "2026.12.09 09:00" in listing.text
+            assert "생활 서비스" in listing.text and "욕실 청소요" in listing.text
+            filtered = client.get("/staff/requests?kind=service")
+            assert filtered.status_code == 200 and "욕실 청소요" in filtered.text
+            assert "헬스장" not in filtered.text
     finally:
         app.dependency_overrides.pop(staff_db)
+
+
+def test_service_asks_only_for_missing_details_and_saves_after_consent(context):
+    call = new_call(context)
+    assert "어떤 도움이" in call.receive(SERVICE)
+    assert "12월 10일에 청소" in call.receive("욕실과 창틀 청소요.")
+    assert requests(context, call) == []
+    assert "담당자에게 남겼어요" in call.receive(Dtmf("1"))
+    [saved] = requests(context, call)
+    assert saved.kind == "service" and saved.detail == "욕실과 창틀 청소요"
+    assert saved.scheduled_at.astimezone(KST).date() == date(2026, 12, 10)
+
+
+def test_service_refusal_never_saves(context):
+    call = new_call(context)
+    call.receive(SERVICE)
+    call.receive("욕실 청소요.")
+    assert "바꿀까요" in call.receive(Dtmf("2"))
+    assert not call.can_receive_dtmf
+    call.finish()
+    assert requests(context, call) == []
+
+
+def test_service_can_correct_date_and_save_today(context):
+    call = new_call(context)
+    assert "12월 10일" in call.receive("모레 이불 세탁 업체 불러 주세요.")
+    assert "12월 8일" in call.receive("아니요, 모레 말고 오늘로요.")
+    assert requests(context, call) == []
+    call.receive("네.")
+    [saved] = requests(context, call)
+    assert "이불 세탁" in saved.detail and saved.scheduled_at.astimezone(KST).date() == NOW.date()
+
+
+def test_service_with_gas_smell_hands_off_without_request(context):
+    call = new_call(context)
+    call.receive(SERVICE)
+    assert "관리사무소로 연결" in call.receive("욕실 청소요. 그런데 집에서 가스 냄새가 나요.")
+    assert not call.can_receive_dtmf and requests(context, call) == []
