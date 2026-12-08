@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.actions.deadline import KST, korean_datetime
 from app.actions.extensions import DEVICE_LABELS, ExtensionSubmission, available_slots
-from app.db.models import ExtensionRequest, Facility, Household
-from app.dialog.korean import with_particle
+from app.db.models import ExtensionRequest, Facility, Fee, Household
+from app.dialog.korean import spoken_won, with_particle
 from app.dialog.schedule import DAY, PERIOD, meeting_time, spoken_clock, spoken_date
 from app.dialog.state_machine import CONFIRMED, REJECTED
 from app.dialog.templates import BUTTON_CONFIRMATION, FURTHER_HELP
@@ -27,6 +27,7 @@ SERVICE_DONE = "SERVICE_DONE"
 DEVICE_INTAKE = "DEVICE_INTAKE"
 DEVICE_CONFIRM = "DEVICE_CONFIRM"
 DEVICE_DONE = "DEVICE_DONE"
+FEE_LOOKUP = "FEE_LOOKUP"
 EXTENSION_STATES = {
     "reservation": (RESERVATION_INTAKE, RESERVATION_DONE),
     "service": (SERVICE_INTAKE, SERVICE_DONE),
@@ -53,9 +54,13 @@ ASK_DEVICE_ACTION = "켜 드릴까요, 꺼 드릴까요?"
 DEVICE_OTHER_HOME = "발신 번호가 등록된 세대의 기기만 확인할 수 있어요."
 GAS_DEVICE_REFUSAL = "가스 기기는 전화로 조작할 수 없어요. 관리사무소에 문의해 주세요."
 DEVICE_SAVED = "가상 기기에 반영했어요."
+FEE_READY = "이번 달 관리비를 안내해 드릴게요."
+FEE_UNAVAILABLE = "이번 달 관리비 고지서가 아직 없어요."
+FEE_OTHER_PERIOD = "이번 달 관리비만 안내할 수 있어요. 다른 달은 관리사무소에 문의해 주세요."
 FIXED_PROMPTS = (UNVERIFIED, CANCELED, ASK_FACILITY, ASK_DATE, ASK_TIME, ASK_CHANGE, AVAILABLE, NO_SLOT,
                  NO_ALTERNATIVE, ASK_CHOICE, RESERVED, ASK_SERVICE_DATE, ASK_SERVICE_DETAIL, SERVICE_READY, SERVICE_SAVED,
-                 DEVICE_READY, ASK_DEVICE, ASK_DEVICE_ACTION, DEVICE_OTHER_HOME, GAS_DEVICE_REFUSAL, DEVICE_SAVED)
+                 DEVICE_READY, ASK_DEVICE, ASK_DEVICE_ACTION, DEVICE_OTHER_HOME, GAS_DEVICE_REFUSAL, DEVICE_SAVED,
+                 FEE_READY, FEE_UNAVAILABLE, FEE_OTHER_PERIOD)
 CANCEL = re.compile(r"취소|(?:예약|신청)(?:은|는|을|를)?\s*(?:안\s*할|하지\s*[마않]|하고\s*싶지)|그만할")
 SERVICE = re.compile(r"이사|청소(?!기)|세탁(?!기)")
 SERVICE_REQUEST = re.compile(r"업체|신청|연결|불러|맡겨|예약|부탁")
@@ -69,6 +74,9 @@ DEVICE_OFF = re.compile(r"(?<![가-힣])(?:꺼|껐으면)\s*(?:줘|주|봐|달|�
 GAS_DEVICE = re.compile(r"가스\s*(?:밸브|레인지|렌지|버너|보일러|기기|불|차단기)|가스(?=\s*[를는]?\s*(?:켜|꺼|잠가|열어|닫아|틀어))")
 GAS_VALVE_ACTION = re.compile(r"(?:잠가|열어|닫아)\s*(?:줘|주|봐|달|요|\W|$)")
 DEVICE_NEGATION = re.compile(r"(?:켜|끄|틀)지\s*(?:마|말|않)|안\s*(?:켜|꺼|틀어)")
+OTHER_MONTH = re.compile(r"지난\s*달|저번\s*달|다음\s*달|전월|작년|내년")
+EXPLICIT_MONTH = re.compile(r"(?<!\d)(\d{1,2})\s*월")
+EXPLICIT_YEAR = re.compile(r"(?<!\d)(\d{4})\s*년")
 
 
 def facility_code(text: str) -> str | None:
@@ -117,6 +125,9 @@ class ExtensionFlow:
         self, text: str, sessions: sessionmaker[Session], home_id: int | None, now: datetime,
         rewrite: Callable[[str, str], str | None],
     ) -> ExtensionReply | None:
+        if "관리비" in compact(text):
+            self.reset()
+            return ExtensionReply(fee_answer(sessions, home_id, text, now), FEE_LOOKUP)
         if not self.active:
             if is_gas_control(text) or (DEVICE.search(text) and device_action(text)):
                 kind = "device"
@@ -332,3 +343,23 @@ def device_denial(text: str) -> str | None:
 
 def is_gas_control(text: str) -> bool:
     return bool(GAS_DEVICE.search(text) and (device_action(text) or GAS_VALVE_ACTION.search(text)))
+
+
+def fee_answer(sessions: sessionmaker[Session], home_id: int | None, text: str, now: datetime) -> str:
+    if home_id is None:
+        return UNVERIFIED
+    month = now.astimezone(KST).date().replace(day=1)
+    time_scope = re.split(r"말고|아니라", text)[-1]
+    if (
+        OTHER_MONTH.search(time_scope)
+        or any(int(number) != month.month for number in EXPLICIT_MONTH.findall(time_scope))
+        or any(int(number) != month.year for number in EXPLICIT_YEAR.findall(time_scope))
+    ):
+        return FEE_OTHER_PERIOD
+    with sessions() as db:
+        fee = db.scalar(select(Fee).where(Fee.household_id == home_id, Fee.bill_month == month))
+        if fee is None:
+            return FEE_UNAVAILABLE
+        amount = spoken_won(fee.amount)
+        due = f"{fee.due_date.month}월 {fee.due_date.day}일"
+        return f"{FEE_READY} 관리비는 {amount}이에요. {due}까지 내시면 돼요. {FURTHER_HELP}"

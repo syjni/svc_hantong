@@ -193,3 +193,7 @@ docker compose run --rm -T app python -m seed --reset-demo-tickets
 ```powershell
 .\scripts\sync-docs.ps1
 ```
+
+### 관리비 조회
+
+기본 가상 세대인 101동 1203호에 이번 달 관리비 153,000원을 시드한다. `docker compose run --rm app python -m seed`를 실행한 뒤 기본 발신번호로 걸어 “이번 달 관리비 얼마예요?”라고 말하면 금액과 매월 25일 납부 기한을 안내한다.

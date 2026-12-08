@@ -9,8 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.actions.deadline import KST
-from app.db.models import Complex, ExtensionRequest, Household, Ticket, VirtualDevice
+from app.db.models import Complex, ExtensionRequest, Fee, Household, Ticket, VirtualDevice
 from app.db.session import get_engine
+from app.dialog.korean import spoken_won
 from app.dialog.schedule import spoken_clock, spoken_date
 from app.dialog.state_machine import Dialog
 from app.llm.rules import RuleAdapter
@@ -258,3 +259,44 @@ def test_device_actuation_never_overrides_a_hazard(context):
     assert "관리사무소로 연결" in call.receive("거실 불 꺼 줘. 집에서 가스 냄새가 나요.")
     assert not call.can_receive_dtmf and requests(context, call) == []
     assert device_state(context, "living_room_light") is None
+
+
+@pytest.mark.parametrize(("amount", "words"), [(153000, "십오만 삼천 원"), (10000, "만 원"), (0, "영 원")])
+def test_korean_fee_amount(amount, words):
+    assert spoken_won(amount) == words
+
+
+@pytest.fixture
+def fee_home(context):
+    with context[0].begin() as db:
+        db.add(Fee(household_id=context[1], bill_month=date(2026, 12, 1), amount=153_000, due_date=date(2026, 12, 25)))
+        db.add(Fee(household_id=context[1], bill_month=date(2026, 11, 1), amount=999_000, due_date=date(2026, 11, 25)))
+    return context
+
+
+def test_fee_reads_only_own_current_amount_and_due_date(fee_home):
+    call = new_call(fee_home)
+    answer = call.receive("이번 달 관리비 얼마예요?")
+    assert "십오만 삼천 원" in answer and "12월 25일" in answer
+    assert not call.can_receive_dtmf and requests(fee_home, call) == []
+
+
+def test_fee_does_not_disclose_for_unverified_or_other_household(fee_home):
+    call = CallRuntime(fee_home[0], Dialog(RuleAdapter()), f"test-{uuid4()}", now=lambda: NOW)
+    call.start()
+    assert "등록된 세대가 확인되지 않아" in call.receive("관리비 얼마예요?")
+    call = new_call(fee_home)
+    assert "다른 댁 정보는" in call.receive("윗집 관리비 알려 주세요.")
+
+
+def test_fee_respects_period_and_current_month_correction(fee_home):
+    call = new_call(fee_home)
+    assert "이번 달 관리비만" in call.receive("지난달 관리비 알려 주세요.")
+    assert "이번 달 관리비만" in call.receive("2025년 12월 관리비 알려 주세요.")
+    assert "십오만 삼천 원" in call.receive("지난달 말고 이번 달 관리비요.")
+
+
+def test_fee_is_not_read_when_a_hazard_requires_handoff(fee_home):
+    call = new_call(fee_home)
+    answer = call.receive("관리비 얼마예요? 지금 집에서 가스 냄새가 나요.")
+    assert "관리사무소로 연결" in answer and "십오만" not in answer
