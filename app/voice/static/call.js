@@ -4,8 +4,13 @@ const status = document.querySelector('#status');
 const caption = document.querySelector('#caption');
 const timings = document.querySelector('#timings');
 const RATE = 16000;
-const SILENCE_FRAMES = RATE * 1.3;
 let active;
+
+function pcmChunk(samples) {
+  const encoded = new DataView(new ArrayBuffer(samples.length * 2));
+  samples.forEach((sample, i) => encoded.setInt16(i * 2, Math.max(-1, Math.min(1, sample)) * 32767, true));
+  return encoded.buffer;
+}
 
 function encodeWav(chunks) {
   const samples = chunks.reduce((count, chunk) => count + chunk.samples.length, 0);
@@ -31,6 +36,11 @@ function receiveMic(call, chunk) {
   const end = chunk.start + chunk.samples.length;
   const rms = Math.sqrt(chunk.samples.reduce((sum, sample) => sum + sample * sample, 0) / chunk.samples.length);
   const voiced = rms >= 0.012;
+  if (call.streaming) {
+    if (voiced) call.lastVoice = end;
+    call.socket.send(pcmChunk(chunk.samples));
+    return;
+  }
   if (!call.frames) {
     call.preRoll.push(chunk);
     if (call.preRoll.length > 10) call.preRoll.shift();
@@ -46,13 +56,12 @@ function receiveMic(call, chunk) {
     call.voicedFrames += chunk.samples.length;
   }
   const full = end - call.frames[0].start >= RATE * 18;
-  if (!full && end - call.lastVoice < SILENCE_FRAMES) return;
+  if (!full && end - call.lastVoice < RATE * call.endpointMs / 1000) return;
   const frames = call.frames;
   call.frames = null;
   if (call.voicedFrames < RATE * 0.06) return;
 
   call.listening = false;
-  call.speechEnd = call.lastVoice / RATE;
   status.textContent = '말씀을 확인하고 있어요.';
   call.socket.send(encodeWav(frames));
 }
@@ -69,35 +78,48 @@ function outputTime(context, scheduled) {
   return rendered.performanceTime + (scheduled - rendered.contextTime) * 1000;
 }
 
-async function playReply(call, reply, audio) {
+async function queueAudio(call, reply, chunk, audio) {
   const decoded = await call.context.decodeAudioData(audio);
   if (active !== call) return;
   const source = call.context.createBufferSource();
   source.buffer = decoded;
   source.connect(call.context.destination);
-  const start = call.context.currentTime + 0.04;
+  const start = Math.max(call.context.currentTime + 0.025, reply.nextTime ?? 0);
   const firstSound = start + audibleOffset(decoded);
-  caption.textContent = reply.text;
-  status.textContent = '한통이 말하고 있어요.';
+  reply.nextTime = start + decoded.duration;
+  reply.firstSound ??= firstSound;
+  reply.contentSound ??= chunk.filler ? undefined : firstSound;
+  if (!chunk.filler) caption.textContent = reply.text;
+  status.textContent = chunk.filler ? '확인할게요.' : '한통이 말하고 있어요.';
+  reply.ended = new Promise(resolve => { source.onended = resolve; });
   source.start(start);
-  source.onended = () => {
-    if (active !== call || call.socket.readyState !== WebSocket.OPEN) return;
-    const playback = outputTime(call.context, firstSound);
-    const speechEnd = Number.isFinite(call.speechEnd) ? outputTime(call.context, call.speechEnd) : null;
-    const delay = playback !== null && speechEnd !== null && reply.sttMs !== null
-      ? Math.max(0, Math.round(playback - speechEnd)) : null;
-    if (delay !== null) {
-      const row = document.createElement('li');
-      row.textContent = `${delay}ms · STT ${reply.sttMs}ms · 음성 합성 ${reply.ttsMs}ms`;
-      timings.append(row);
-    }
-    call.socket.send(JSON.stringify({type: 'played', id: reply.id, latencyMs: delay}));
-    call.speechEnd = null;
-    if (!reply.closed) {
-      call.listening = true;
-      status.textContent = '듣고 있어요. 말씀해 주세요.';
-    }
+}
+
+async function finishReply(call, reply, done) {
+  await reply.queue;
+  await reply.ended;
+  if (active !== call || call.socket.readyState !== WebSocket.OPEN) return;
+  const fromSpeechEnd = target => {
+    if (!Number.isFinite(target) || call.speechEnd === null || reply.dialogMs === null) return null;
+    const output = outputTime(call.context, target);
+    return output === null ? null : Math.max(0, Math.round(output - call.speechEnd));
   };
+  const latencyMs = fromSpeechEnd(reply.firstSound);
+  const contentMs = fromSpeechEnd(reply.contentSound);
+  const sttMs = reply.dialogMs === null ? null : call.sttMs;
+  if (latencyMs !== null) {
+    const row = document.createElement('li');
+    row.textContent = `첫 소리 ${latencyMs}ms · 본답 ${contentMs}ms · STT 확정 ${sttMs}ms · 상태기계/LLM ${reply.dialogMs}ms · TTS 첫 바이트 ${done.ttsMs}ms`;
+    timings.append(row);
+  }
+  call.socket.send(JSON.stringify({type: 'played', id: reply.id, latencyMs, contentMs, sttMs}));
+  call.speechEnd = null;
+  call.lastVoice = null;
+  call.sttMs = null;
+  if (!reply.closed) {
+    call.listening = true;
+    status.textContent = '듣고 있어요. 말씀해 주세요.';
+  }
 }
 
 function cleanup(call, message) {
@@ -112,7 +134,7 @@ function cleanup(call, message) {
 }
 
 startButton.addEventListener('click', async () => {
-  const call = {listening: false, preRoll: [], frames: null};
+  const call = {listening: false, preRoll: [], frames: null, lastVoice: null, speechEnd: null, sttMs: null};
   active = call;
   startButton.disabled = true;
   timings.replaceChildren();
@@ -134,11 +156,32 @@ startButton.addEventListener('click', async () => {
     status.textContent = '음성 모델을 준비하고 있어요.';
     call.socket.onmessage = event => {
       if (typeof event.data !== 'string') {
-        playReply(call, call.reply, event.data).catch(() => cleanup(call, '응답을 재생하지 못했어요.'));
+        const {reply, chunk} = call;
+        reply.queue = reply.queue.then(() => queueAudio(call, reply, chunk, event.data));
+        reply.queue.catch(() => cleanup(call, '응답을 재생하지 못했어요.'));
         return;
       }
       const message = JSON.parse(event.data);
-      if (message.type === 'reply') call.reply = message;
+      if (message.type === 'ready') {
+        call.streaming = message.streaming;
+        call.endpointMs = message.endpointMs;
+        document.querySelector('#engine').textContent = `${message.stt} · 말 끝 기준 ${message.endpointMs}ms`;
+      }
+      if (message.type === 'heard') {
+        call.listening = false;
+        const end = call.lastVoice === null ? null : outputTime(call.context, call.lastVoice / RATE);
+        call.speechEnd = end;
+        call.sttMs = end === null ? null : Math.max(0, Math.round(performance.now() - end));
+        status.textContent = '말씀을 확인하고 있어요.';
+      }
+      if (message.type === 'reply') {
+        call.listening = false;
+        call.reply = {...message, queue: Promise.resolve()};
+      }
+      if (message.type === 'chunk') call.chunk = message;
+      if (message.type === 'done') {
+        finishReply(call, call.reply, message).catch(() => cleanup(call, '응답을 재생하지 못했어요.'));
+      }
       if (message.type === 'error') cleanup(call, message.text);
     };
     call.socket.onclose = event => cleanup(call, event.wasClean ? '통화가 끝났어요.' : '통화 연결이 끊겼어요.');

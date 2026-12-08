@@ -1,14 +1,32 @@
 import io
+import asyncio
+import json
 import os
+import re
 import wave
 from functools import cache
+from hashlib import sha256
+from pathlib import Path
 from threading import Lock
+from urllib.parse import urlencode
 
-import httpx
+from websockets.asyncio.client import connect
 
 SAMPLE_RATE = 16_000
 MAX_SECONDS = 20
 MAX_WAV_BYTES = 2 * SAMPLE_RATE * MAX_SECONDS + 44
+KEYTERMS = ("누수", "욕실", "주방", "베란다", "가스", "콘센트", "전등", "물이 새요", "물 새요")
+
+
+def endpointing_ms() -> int:
+    value = int(os.getenv("BROWSER_ENDPOINTING_MS", "900"))
+    if not 300 <= value <= 2500:
+        raise ValueError("BROWSER_ENDPOINTING_MS는 300~2500 사이여야 해요.")
+    return value
+
+
+def sentences(text: str) -> list[str]:
+    return re.split(r"(?<=[.!?。？！])\s+", text.strip())
 
 
 def check_wav(audio: bytes) -> None:
@@ -26,17 +44,55 @@ class Deepgram:
     name = "deepgram-nova-3"
 
     def __init__(self, key: str) -> None:
-        self.client = httpx.Client(headers={"Authorization": f"Token {key}"}, timeout=15)
+        self.key = key
+        self.socket = None
+        self.keepalive = None
 
-    def transcribe(self, audio: bytes) -> str:
-        response = self.client.post(
-            "https://api.deepgram.com/v1/listen",
-            params={"model": "nova-3", "language": "ko", "punctuate": "true"},
-            headers={"Content-Type": "audio/wav"}, content=audio,
+    def query(self, silence_ms: int) -> str:
+        options = {
+            "model": "nova-3", "language": "multi", "language_hint": "ko", "encoding": "linear16",
+            "sample_rate": SAMPLE_RATE, "channels": 1, "interim_results": "true", "punctuate": "true",
+            "endpointing": silence_ms, "keyterm": KEYTERMS,
+        }
+        return urlencode(options, doseq=True)
+
+    async def open(self, silence_ms: int) -> None:
+        self.socket = await connect(
+            f"wss://api.deepgram.com/v1/listen?{self.query(silence_ms)}",
+            additional_headers={"Authorization": f"Token {self.key}"}, open_timeout=10,
         )
-        response.raise_for_status()
-        alternative = response.json()["results"]["channels"][0]["alternatives"][0]
-        return alternative["transcript"].strip()
+        self.keepalive = asyncio.create_task(self._keep_alive())
+
+    async def _keep_alive(self) -> None:
+        while True:
+            await asyncio.sleep(3)
+            await self.socket.send('{"type":"KeepAlive"}')
+
+    async def close(self) -> None:
+        if self.keepalive is not None:
+            self.keepalive.cancel()
+            await asyncio.gather(self.keepalive, return_exceptions=True)
+        if self.socket is not None:
+            await self.socket.close()
+
+    async def pcm(self, audio: bytes) -> None:
+        await self.socket.send(audio)
+
+    async def event(self) -> dict:
+        return json.loads(await self.socket.recv())
+
+
+def finalized_transcript(parts: list[str], event: dict) -> str | None:
+    if event.get("type") != "Results":
+        return None
+    alternatives = event.get("channel", {}).get("alternatives", [])
+    if event.get("is_final") and alternatives:
+        text = alternatives[0].get("transcript", "").strip()
+        if text:
+            parts.append(text)
+    if event.get("speech_final") and parts:
+        return " ".join(parts)
+    return None
 
 
 class LocalWhisper:
@@ -74,6 +130,11 @@ class SupertonicF1:
         with self.lock:
             signal, _ = self.model.synthesize(text, voice_style=self.style, lang="ko", speed=0.90)
         samples = (np.clip(signal.reshape(-1), -1, 1) * 32767).astype("<i2")
+        frame = self.model.sample_rate // 100
+        full_frames = samples[:len(samples) // frame * frame].reshape(-1, frame).astype(np.float32)
+        voiced = np.flatnonzero(np.mean(full_frames ** 2, axis=1) > (0.012 * 32767) ** 2)
+        if len(voiced):
+            samples = samples[max(0, voiced[0] - 5) * frame:(voiced[-1] + 14) * frame]
         output = io.BytesIO()
         with wave.open(output, "wb") as stream:
             stream.setparams((1, 2, self.model.sample_rate, 0, "NONE", "not compressed"))
@@ -81,15 +142,49 @@ class SupertonicF1:
         return output.getvalue()
 
 
-@cache
+class PromptCache:
+    def __init__(self) -> None:
+        folder = os.getenv("BROWSER_TTS_CACHE_DIR", "/voice-cache/f1-prompts")
+        self.path = Path(folder)
+
+    def file(self, sentence: str) -> Path:
+        key = sha256(f"supertonic-3:F1:0.90:trim-v1:{sentence}".encode()).hexdigest()
+        return self.path / f"{key}.wav"
+
+    def get(self, sentence: str) -> bytes | None:
+        try:
+            return self.file(sentence).read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def prepare(self, sentence: str) -> None:
+        from tempfile import NamedTemporaryFile
+
+        if self.file(sentence).exists():
+            return
+        self.path.mkdir(parents=True, exist_ok=True)
+        wav = synthesizer().synthesize(sentence)
+        with NamedTemporaryFile(dir=self.path, suffix=".tmp", delete=False) as temporary:
+            temporary.write(wav)
+        try:
+            Path(temporary.name).replace(self.file(sentence))
+        finally:
+            Path(temporary.name).unlink(missing_ok=True)
+
+
 def recognizer() -> Deepgram | LocalWhisper:
     mode = os.getenv("BROWSER_STT", "auto").strip().lower()
     key = os.getenv("DEEPGRAM_API_KEY", "").strip()
     if mode == "local" or (mode == "auto" and not key):
-        return LocalWhisper()
+        return local_recognizer()
     if mode in {"auto", "deepgram"} and key:
         return Deepgram(key)
     raise ValueError("BROWSER_STT는 auto/local/deepgram이며 deepgram에는 DEEPGRAM_API_KEY가 필요해요.")
+
+
+@cache
+def local_recognizer() -> LocalWhisper:
+    return LocalWhisper()
 
 
 @cache

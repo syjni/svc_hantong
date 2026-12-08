@@ -26,6 +26,7 @@ services:
       NOTICE_STALE_HOURS: "${NOTICE_STALE_HOURS:-24}"
       DEEPGRAM_API_KEY: "${DEEPGRAM_API_KEY:-}"
       BROWSER_STT: "${BROWSER_STT:-auto}"
+      BROWSER_ENDPOINTING_MS: "${BROWSER_ENDPOINTING_MS:-900}"
       XDG_CACHE_HOME: /voice-cache
       SUPERTONIC_CACHE_DIR: /voice-cache/supertonic3
       HF_HOME: /voice-cache/huggingface

@@ -19,8 +19,10 @@ from app.db.models import CallTurn
 from app.db.session import get_engine
 from app.dialog.state_machine import Dialog
 from app.llm.adapter import build_adapter
+from app.llm.contracts import DialogState
+from app.voice.prepare_audio import FILLER, INVALID_AUDIO, TRY_AGAIN
 from app.voice.runtime import CallRuntime, run_call
-from app.voice.speech import check_wav, recognizer, synthesizer
+from app.voice.speech import Deepgram, PromptCache, check_wav, endpointing_ms, finalized_transcript, recognizer, sentences, synthesizer
 
 DIRECTORY = Path(__file__).parent
 templates = Jinja2Templates(directory=DIRECTORY / "templates")
@@ -45,8 +47,23 @@ class BrowserChannel:
         self.runtime = runtime
         self.stt = recognizer()
         self.tts = synthesizer()
-        self.stt_ms: int | None = None
+        self.cached = PromptCache()
+        self.endpoint_ms = endpointing_ms()
+        self.stt_final_at: float | None = None
         self.reply_id = 0
+
+    async def start(self) -> None:
+        if isinstance(self.stt, Deepgram):
+            await self.stt.open(self.endpoint_ms)
+        logger.info("Browser STT=%s endpointing_ms=%s", self.stt.name, self.endpoint_ms)
+        await self.socket.send_json({
+            "type": "ready", "stt": self.stt.name, "streaming": isinstance(self.stt, Deepgram),
+            "endpointMs": self.endpoint_ms,
+        })
+
+    async def close(self) -> None:
+        if isinstance(self.stt, Deepgram):
+            await self.stt.close()
 
     async def _message(self, timeout: float) -> dict:
         packet = await asyncio.wait_for(self.socket.receive(), timeout)
@@ -58,6 +75,49 @@ class BrowserChannel:
         from_thread.run(self.socket.send_json, payload)
 
     def receive(self) -> str | None:
+        if isinstance(self.stt, Deepgram):
+            try:
+                text = from_thread.run(self._receive_stream)
+            except TimeoutError:
+                return None
+        else:
+            text = self._receive_local()
+        if text is not None and text != "/종료":
+            self.stt_final_at = perf_counter()
+            self._send_json({"type": "heard"})
+        return text
+
+    async def _receive_stream(self) -> str:
+        parts: list[str] = []
+        sound = asyncio.create_task(self._message(120))
+        transcript = asyncio.create_task(self.stt.event())
+        deadline = asyncio.get_running_loop().time() + 120
+        try:
+            while True:
+                timeout = deadline - asyncio.get_running_loop().time()
+                done, _ = await asyncio.wait((sound, transcript), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+                if not done or timeout <= 0:
+                    raise TimeoutError
+                if sound in done:
+                    packet = sound.result()
+                    if packet.get("text") == '{"type":"end"}':
+                        return "/종료"
+                    audio = packet.get("bytes")
+                    if audio is None or not 0 < len(audio) <= 3200 or len(audio) % 2:
+                        raise ValueError("마이크 PCM 메시지가 필요해요.")
+                    await self.stt.pcm(audio)
+                    sound = asyncio.create_task(self._message(120))
+                if transcript in done:
+                    text = finalized_transcript(parts, transcript.result())
+                    if text:
+                        return text
+                    transcript = asyncio.create_task(self.stt.event())
+        finally:
+            sound.cancel()
+            transcript.cancel()
+            await asyncio.gather(sound, transcript, return_exceptions=True)
+
+    def _receive_local(self) -> str | None:
         while True:
             try:
                 packet = from_thread.run(self._message, 120)
@@ -71,51 +131,81 @@ class BrowserChannel:
             try:
                 check_wav(audio)
             except (wave.Error, ValueError, EOFError):
-                self._audio("음성을 읽지 못했어요. 다시 말씀해 주시겠어요?", measure=False)
+                self._audio(INVALID_AUDIO, dialog_ms=None)
                 continue
-            start = perf_counter()
             text = self.stt.transcribe(audio)
-            stt_ms = round((perf_counter() - start) * 1000)
             if not text:
-                self._audio("잘 못 들었어요. 다시 말씀해 주시겠어요?", measure=False)
+                self._audio(TRY_AGAIN, dialog_ms=None)
                 continue
-            self.stt_ms = stt_ms
             return text
 
     def send(self, text: str) -> None:
-        self._audio(text, measure=self.stt_ms is not None)
+        final_at, self.stt_final_at = self.stt_final_at, None
+        self._audio(text, dialog_ms=round((perf_counter() - final_at) * 1000) if final_at is not None else None)
 
-    def _audio(self, text: str, *, measure: bool) -> None:
+    def _audio(self, text: str, *, dialog_ms: int | None) -> None:
         self.reply_id += 1
-        stt_ms, self.stt_ms = (self.stt_ms if measure else None), None
-        start = perf_counter()
-        wav = self.tts.synthesize(text)
-        tts_ms = round((perf_counter() - start) * 1000)
+        parts = [(sentence, self.cached.get(sentence)) for sentence in sentences(text)]
         self._send_json({
             "type": "reply", "id": self.reply_id, "text": text, "closed": self.runtime.closed,
-            "sttMs": stt_ms, "ttsMs": tts_ms,
+            "dialogMs": dialog_ms,
         })
-        from_thread.run(self.socket.send_bytes, wav)
-        ack = json.loads(from_thread.run(self._message, 120).get("text") or "null")
+        if (
+            dialog_ms is not None and parts[0][1] is None
+            and self.runtime.dialog.state not in {DialogState.SAFETY, DialogState.HANDOFF, DialogState.CLOSING}
+            and (filler := self.cached.get(FILLER)) is not None
+        ):
+            self._chunk(filler, filler=True)
+        start = perf_counter()
+        first_byte_ms = None
+        for sentence, cached in parts:
+            audio = cached if cached is not None else self.tts.synthesize(sentence)
+            if first_byte_ms is None:
+                first_byte_ms = round((perf_counter() - start) * 1000)
+            self._chunk(audio, filler=False)
+        self._send_json({"type": "done", "id": self.reply_id, "ttsMs": first_byte_ms})
+        ack = from_thread.run(self._ack)
         if not isinstance(ack, dict) or ack.get("type") != "played" or ack.get("id") != self.reply_id:
             raise ValueError("재생 확인을 받지 못했어요.")
-        latency = ack.get("latencyMs")
-        if stt_ms is not None and type(latency) is int and 0 <= latency <= 120_000:
+        if dialog_ms is not None:
             with self.runtime.sessions.begin() as db:
                 db.execute(update(CallTurn).where(
                     CallTurn.call_id == self.runtime.call_id, CallTurn.seq == self.runtime.last_reply_seq,
-                ).values(stt_ms=stt_ms, tts_first_audio_ms=tts_ms, response_latency_ms=latency))
+                ).values(
+                    stt_ms=measured_ms(ack, "sttMs"), dialog_ms=dialog_ms, tts_first_audio_ms=first_byte_ms,
+                    response_latency_ms=measured_ms(ack, "latencyMs"),
+                    response_content_ms=measured_ms(ack, "contentMs"), endpointing_ms=self.endpoint_ms,
+                ))
+
+    async def _ack(self) -> dict:
+        async with asyncio.timeout(120):
+            while True:
+                packet = await self._message(120)
+                if packet.get("bytes") is None:
+                    return json.loads(packet.get("text") or "null")
+
+    def _chunk(self, wav: bytes, *, filler: bool) -> None:
+        self._send_json({"type": "chunk", "id": self.reply_id, "filler": filler})
+        from_thread.run(self.socket.send_bytes, wav)
 
     def handoff(self, event: HandoffEvent) -> None:
         self._send_json({"type": "handoff", "target": event.target})
+
+
+def measured_ms(ack: dict, field: str) -> int | None:
+    value = ack.get(field)
+    return value if type(value) is int and 0 <= value <= 120_000 else None
 
 
 def _run_browser(socket: WebSocket) -> None:
     sessions = sessionmaker(bind=get_engine())
     runtime = CallRuntime(sessions, Dialog(build_adapter()), f"browser-{uuid4()}", from_number="010-0000-1203")
     channel = BrowserChannel(socket, runtime)
-    channel._send_json({"type": "ready", "stt": channel.stt.name})
-    run_call(channel, runtime)
+    try:
+        from_thread.run(channel.start)
+        run_call(channel, runtime)
+    finally:
+        from_thread.run(channel.close)
 
 
 @router.websocket("/call/ws")
