@@ -116,7 +116,7 @@ def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions
     assert adapter.states == []
 
 
-@pytest.mark.parametrize("closing", ["끊을게요", "됐어요", "네, 고마워요."])
+@pytest.mark.parametrize("closing", ["끊을게요", "됐어요", "네, 고마워요.", "이 만 끊을게요"])
 def test_spoken_goodbye_closes_incomplete_intake(sessions, closing):
     adapter = CountingAdapter()
     runtime = new_call(sessions, adapter=adapter)

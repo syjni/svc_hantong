@@ -54,7 +54,7 @@ Start-Process 'http://localhost:8000/call'
 
 101동 1203호 가상 통화다. **전화 걸기**를 누르고 마이크를 허용한 뒤 한통의 인사가 끝나면 말한다. 고정 안내와 위험 문구는 사전 합성한 F1 음성을 쓴다. 가변 응답은 문장별로 합성하고 먼저 준비된 오디오부터 보낸다. 모델과 고정 음성은 Docker의 `voice_models` 볼륨에 보관한다.
 
-`BROWSER_STT=deepgram`과 `DEEPGRAM_API_KEY`를 설정하면 브라우저 PCM을 Nova-3로 스트리밍한다. `auto`는 키가 있으면 Deepgram을 선택하고 키가 비어 있으면 로컬 Whisper를 사용한다. `BROWSER_ENDPOINTING_MS`는 기본 900ms다. TTS는 CPU에서 Supertonic 3 F1을 속도 0.90으로 합성한다.
+`BROWSER_STT=deepgram`과 `DEEPGRAM_API_KEY`를 설정하면 브라우저 PCM을 Nova-3로 스트리밍한다. `auto`는 키가 있으면 Deepgram을 선택하고 키가 비어 있으면 로컬 Whisper를 사용한다. `BROWSER_ENDPOINTING_MS`는 기본 900ms다. 브라우저는 발화 뒤 이 기준보다 350ms 더 긴 무음을 감지하면 제공사에 최종 인식을 요청한다. TTS는 CPU에서 Supertonic 3 F1을 속도 0.90으로 합성한다.
 
 **턴별 응답 지연**에는 말 끝부터 안내의 첫 소리까지와 본답 첫 소리까지를 따로 표시한다. STT는 말 끝부터 최종 인식 수신까지, 상태기계/LLM은 최종 인식부터 검증된 응답까지, TTS 첫 바이트는 본답 첫 문장의 캐시 조회 또는 합성 후 전송까지를 기록한다. 말 끝은 브라우저가 마이크 신호로 추정한다. 응답별로 적용한 `endpointing_ms`와 구간별 시간은 `call_turn`에 남는다.
 

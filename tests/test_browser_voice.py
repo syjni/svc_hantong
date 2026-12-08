@@ -56,6 +56,8 @@ def test_short_leak_is_boosted_and_waits_for_stream_final(spoken):
     assert finalized_transcript(parts, {**result, "is_final": True, "speech_final": False}) is None
     end = {"type": "Results", "is_final": True, "speech_final": True, "channel": {"alternatives": []}}
     assert finalized_transcript(parts, end) == spoken
+    assert finalized_transcript([], {**result, "is_final": False, "speech_final": True}) == spoken
+    assert finalized_transcript([], {**result, "is_final": True, "from_finalize": True}) == spoken
 
 
 @pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="requires migrated PostgreSQL")

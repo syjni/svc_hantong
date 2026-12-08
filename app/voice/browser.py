@@ -100,12 +100,16 @@ class BrowserChannel:
                     raise TimeoutError
                 if sound in done:
                     packet = sound.result()
-                    if packet.get("text") == '{"type":"end"}':
+                    command = packet.get("text")
+                    if command == '{"type":"end"}':
                         return "/종료"
-                    audio = packet.get("bytes")
-                    if audio is None or not 0 < len(audio) <= 3200 or len(audio) % 2:
-                        raise ValueError("마이크 PCM 메시지가 필요해요.")
-                    await self.stt.pcm(audio)
+                    if command == '{"type":"finalize"}':
+                        await self.stt.finalize()
+                    else:
+                        audio = packet.get("bytes")
+                        if audio is None or not 0 < len(audio) <= 3200 or len(audio) % 2:
+                            raise ValueError("마이크 PCM 메시지가 필요해요.")
+                        await self.stt.pcm(audio)
                     sound = asyncio.create_task(self._message(120))
                 if transcript in done:
                     text = finalized_transcript(parts, transcript.result())
@@ -181,7 +185,7 @@ class BrowserChannel:
         async with asyncio.timeout(120):
             while True:
                 packet = await self._message(120)
-                if packet.get("bytes") is None:
+                if packet.get("bytes") is None and packet.get("text") != '{"type":"finalize"}':
                     return json.loads(packet.get("text") or "null")
 
     def _chunk(self, wav: bytes, *, filler: bool) -> None:

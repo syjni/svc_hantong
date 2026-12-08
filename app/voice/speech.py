@@ -78,6 +78,9 @@ class Deepgram:
     async def pcm(self, audio: bytes) -> None:
         await self.socket.send(audio)
 
+    async def finalize(self) -> None:
+        await self.socket.send('{"type":"Finalize"}')
+
     async def event(self) -> dict:
         return json.loads(await self.socket.recv())
 
@@ -85,12 +88,13 @@ class Deepgram:
 def finalized_transcript(parts: list[str], event: dict) -> str | None:
     if event.get("type") != "Results":
         return None
+    ended = event.get("speech_final") or event.get("from_finalize")
     alternatives = event.get("channel", {}).get("alternatives", [])
-    if event.get("is_final") and alternatives:
+    if (event.get("is_final") or ended) and alternatives:
         text = alternatives[0].get("transcript", "").strip()
         if text:
             parts.append(text)
-    if event.get("speech_final") and parts:
+    if ended and parts:
         return " ".join(parts)
     return None
 

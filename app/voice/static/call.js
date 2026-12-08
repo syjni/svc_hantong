@@ -37,8 +37,15 @@ function receiveMic(call, chunk) {
   const rms = Math.sqrt(chunk.samples.reduce((sum, sample) => sum + sample * sample, 0) / chunk.samples.length);
   const voiced = rms >= 0.012;
   if (call.streaming) {
-    if (voiced) call.lastVoice = end;
+    if (voiced) {
+      call.lastVoice = end;
+      call.requestedFinal = false;
+    }
     call.socket.send(pcmChunk(chunk.samples));
+    if (!call.requestedFinal && call.lastVoice !== null && end - call.lastVoice >= RATE * (call.endpointMs + 350) / 1000) {
+      call.requestedFinal = true;
+      call.socket.send(JSON.stringify({type: 'finalize'}));
+    }
     return;
   }
   if (!call.frames) {
@@ -115,6 +122,7 @@ async function finishReply(call, reply, done) {
   call.socket.send(JSON.stringify({type: 'played', id: reply.id, latencyMs, contentMs, sttMs}));
   call.speechEnd = null;
   call.lastVoice = null;
+  call.requestedFinal = false;
   call.sttMs = null;
   if (!reply.closed) {
     call.listening = true;
