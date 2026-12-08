@@ -1,0 +1,27 @@
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
+
+from app.db.models import ExtensionRequest, Facility, Household
+from app.staff.auth import csrf_token, require_staff
+from app.staff.presentation import render
+from app.staff.tickets import StaffDB
+
+router = APIRouter(prefix="/staff", dependencies=[Depends(require_staff)])
+KINDS = {"reservation": "예약"}
+
+
+@router.get("/requests")
+def list_requests(request: Request, db: StaffDB, kind: str = ""):
+    if kind and kind not in KINDS:
+        raise HTTPException(422, "지원하는 요청 유형을 선택해 주세요.")
+    query = (
+        select(ExtensionRequest, Household).join(Household)
+        .order_by(ExtensionRequest.created_at.desc(), ExtensionRequest.id.desc())
+    )
+    if kind:
+        query = query.where(ExtensionRequest.kind == kind)
+    facilities = {facility.code: facility.name for facility in db.scalars(select(Facility))}
+    return render(
+        request, "requests.html", section="requests", csrf=csrf_token(request), rows=db.execute(query).all(),
+        kinds=KINDS, facilities=facilities, selected_kind=kind,
+    )

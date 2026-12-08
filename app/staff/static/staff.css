@@ -228,6 +228,7 @@ dd { margin: 1px 0 0; font-weight: 650; }
 .notice-card .split { align-items: start; margin-bottom: 9px; }
 .notice-card h3 { margin-top: 9px; }
 .notice-card .button { white-space: nowrap; }
+.notice-card summary { min-height: 56px; padding-block: 12px; cursor: pointer; }
 .sr-only, .skip-link:not(:focus) {
   position: absolute;
   width: 1px;

@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.db.session import get_engine
-from app.staff import auth, notices, tickets
+from app.staff import auth, extensions, notices, tickets
 from app.staff.presentation import STAFF_DIRECTORY
 from app.voice import browser
 
@@ -26,6 +26,7 @@ app.mount("/staff/static", StaticFiles(directory=STAFF_DIRECTORY / "static"), na
 app.include_router(auth.router)
 app.include_router(tickets.router)
 app.include_router(notices.router)
+app.include_router(extensions.router)
 app.mount("/call/static", StaticFiles(directory=browser.DIRECTORY / "static"), name="call_static")
 app.include_router(browser.router)
 

@@ -1,0 +1,161 @@
+import os
+import re
+from datetime import date, datetime
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from app.actions.deadline import KST
+from app.db.models import Complex, ExtensionRequest, Household, Ticket
+from app.db.session import get_engine
+from app.dialog.schedule import spoken_clock, spoken_date
+from app.dialog.state_machine import Dialog
+from app.llm.rules import RuleAdapter
+from app.main import app
+from app.staff.tickets import staff_db
+from app.voice.channels import Dtmf
+from app.voice.runtime import CallRuntime
+
+NOW = datetime(2026, 12, 8, 10, tzinfo=KST)
+BOOK = "내일 오전에 헬스장 예약하고 싶어요."
+
+
+@pytest.fixture
+def context():
+    if "DATABASE_URL" not in os.environ:
+        pytest.skip("requires PostgreSQL")
+    with get_engine().connect() as connection, connection.begin() as transaction:
+        sessions = sessionmaker(bind=connection, join_transaction_mode="create_savepoint")
+        with sessions.begin() as db:
+            complex_ = Complex(name="시설 테스트", office_phone="02-0000-0000")
+            db.add(complex_)
+            db.flush()
+            home = Household(complex_id=complex_.id, building="101", unit="1203", mobile_phone="010-0000-0001")
+            db.add(home)
+            db.flush()
+            home_id = home.id
+        yield sessions, home_id
+        transaction.rollback()
+
+
+def new_call(context, *, provider_id=None, adapter=None):
+    sessions, home = context
+    call = CallRuntime(sessions, Dialog(adapter or RuleAdapter()), provider_id or f"test-{uuid4()}", home, now=lambda: NOW)
+    call.start()
+    return call
+
+
+def requests(context, call):
+    with context[0]() as db:
+        return db.scalars(select(ExtensionRequest).where(ExtensionRequest.call_id == call.call_id)).all()
+
+
+def test_relative_dates_and_korean_clock():
+    assert spoken_date("내일 오전", NOW.date()) == date(2026, 12, 9)
+    assert spoken_date("모레 2시", NOW.date()) == date(2026, 12, 10)
+    assert spoken_clock("오전 열한 시") == (11, 0, "오전")
+    assert spoken_clock("오후 두 시 반") == (14, 30, "오후")
+
+
+def test_facility_confirmation_saves_with_mock_sms_and_replay_is_idempotent(context):
+    provider_id = f"test-{uuid4()}"
+    for _ in range(2):
+        call = new_call(context, provider_id=provider_id)
+        assert "12월 9일 오전 9시" in call.receive(BOOK)
+        assert call.can_receive_dtmf
+        assert "예약됐어요." in call.receive(Dtmf("1"))
+        call.finish()
+    [saved] = requests(context, call)
+    assert saved.resource == "gym" and saved.sms_status == "SIMULATED"
+    assert "12월 9일(수) 오전 9시" in saved.sms_body
+
+
+def test_facility_rejection_and_cancellation_do_not_save(context):
+    call = new_call(context)
+    call.receive(BOOK)
+    assert "바꿀까요" in call.receive(Dtmf("2"))
+    assert not call.can_receive_dtmf and requests(context, call) == []
+    assert call.receive("예약은 안 할게요.") == "요청을 취소했어요."
+    assert requests(context, call) == []
+
+
+def test_facility_correction_requires_new_confirmation(context):
+    call = new_call(context)
+    call.receive(BOOK)
+    assert "독서실, 12월 10일 오후 2시" in call.receive("아니요, 헬스장 말고 독서실 모레 2시로요.")
+    assert requests(context, call) == []
+    assert call.receive("네, 맞아요.").startswith("예약됐어요.")
+    [saved] = requests(context, call)
+    assert saved.resource == "study" and saved.scheduled_at.astimezone(KST) == datetime(2026, 12, 10, 14, tzinfo=KST)
+
+
+def test_full_facility_offers_only_two_times_and_checks_again_at_save(context):
+    first, competing = new_call(context), new_call(context)
+    speech = "내일 오전 10시에 헬스장 예약해 주세요."
+    first.receive(speech)
+    competing.receive(speech)
+    first.receive("네.")
+    choices = competing.receive("네.")
+    assert choices.count("12월 9일") == 2 and "오전 9시" in choices and "오전 11시" in choices
+    assert not competing.can_receive_dtmf and requests(context, competing) == []
+    assert "오전 11시로 예약할까요" in competing.receive("두 번째요.")
+    competing.receive("네.")
+    [saved] = requests(context, competing)
+    assert saved.scheduled_at.astimezone(KST).hour == 11
+
+
+@pytest.mark.parametrize("during_booking", [False, True])
+def test_risk_mixed_with_facility_request_takes_priority(context, during_booking):
+    call = new_call(context)
+    if during_booking:
+        call.receive(BOOK)
+    assert "관리사무소로 연결해 드릴게요" in call.receive(f"{BOOK} 그런데 집에서 가스 냄새가 나요.")
+    assert not call.can_receive_dtmf and requests(context, call) == []
+    with context[0]() as db:
+        urgent = db.scalar(select(Ticket).where(Ticket.call_id == call.call_id))
+        assert urgent.hazard_type == "gas_leak" and urgent.urgent
+
+
+def test_facility_fallback_correction_is_called_once_and_rechecked_for_risk(context):
+    class Rewrite(RuleAdapter):
+        uses_llm = True
+        calls = 0
+
+        def correct_extension(self, kind, utterance):
+            self.calls += 1
+            assert kind == "reservation"
+            return "헬스장에서 가스 냄새가 나요."
+
+    model = Rewrite()
+    call = new_call(context, adapter=model)
+    call.receive("예약해 주세요.")
+    assert model.calls == 1
+    assert call.hazards.pending.rule.id == "gas_leak"
+    assert "관리사무소로 연결해 드릴게요" in call.receive("네.")
+    assert model.calls == 1 and requests(context, call) == []
+
+
+def test_staff_list_displays_reservation_and_mock_message(context, monkeypatch):
+    monkeypatch.setenv("STAFF_PASSWORD", "local-test")
+    call = new_call(context)
+    call.receive(BOOK)
+    call.receive("네.")
+
+    def db_override():
+        with context[0]() as db:
+            yield db
+
+    app.dependency_overrides[staff_db] = db_override
+    try:
+        with TestClient(app) as client:
+            page = client.get("/staff/login")
+            csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+            client.post("/staff/login", data={"password": "local-test", "csrf": csrf})
+            listing = client.get("/staff/requests")
+            assert listing.status_code == 200 and "보낸 문자 · 모의 발송" in listing.text
+            assert "헬스장" in listing.text and "2026.12.09 09:00" in listing.text
+    finally:
+        app.dependency_overrides.pop(staff_db)

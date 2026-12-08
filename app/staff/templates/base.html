@@ -17,6 +17,7 @@
         <nav aria-label="담당자 메뉴">
           <a href="/staff/tickets"{% if section == "tickets" %} aria-current="page"{% endif %}>접수 목록</a>
           <a href="/staff/notices"{% if section == "notices" %} aria-current="page"{% endif %}>공지 관리</a>
+          <a href="/staff/requests"{% if section == "requests" %} aria-current="page"{% endif %}>확장 요청</a>
         </nav>
         <form action="/staff/logout" method="post" class="header-logout">
           <input type="hidden" name="csrf" value="{{ csrf }}">

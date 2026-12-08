@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_labels.html" import residence %}
+{% block title %}확장 요청{% endblock %}
+{% block content %}
+  <header class="page-heading"><h1>확장 요청</h1></header>
+  <ul class="notice-list" aria-label="확장 요청 목록">
+    {% for item, home in rows %}
+      <li class="panel notice-card">
+        <div class="badges">
+          <strong class="badge">{{ kinds[item.kind] }}</strong>
+          <span>{{ residence(home) }}</span>
+        </div>
+        <h2>{{ facilities.get(item.resource, item.resource) }}</h2>
+        <p><strong>{{ item.scheduled_at|local_time }}</strong></p>
+        {% if item.detail %}<p>{{ item.detail }}</p>{% endif %}
+        {% if item.sms_status %}
+          <details>
+            <summary>보낸 문자 · {{ sms_statuses[item.sms_status] }}</summary>
+            <p class="preserve-lines">{{ item.sms_body }}</p>
+          </details>
+        {% endif %}
+      </li>
+    {% else %}
+      <li class="panel empty">표시할 요청이 없어요.</li>
+    {% endfor %}
+  </ul>
+{% endblock %}

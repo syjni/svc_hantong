@@ -132,6 +132,16 @@ Start-Process 'http://127.0.0.1:8000/staff/tickets'
 - **새 공지**에서 **입주민에게 알림**을 선택하면 대상 동의 문자 수신 동의 세대에 모의 문자가 기록된다. 해당 공지의 **보낸 문자**에 세대 수와 문구가 표시된다. 화면 시연용으로 101동 1203호 가상 시드 세대가 동의 상태다.
 - 긴급 접수에는 접수 후 경과 분과 인계 상태를 표시한다. 상세에서는 위험 유형과 가상 연락처를 확인할 수 있다. `전화하기`는 기기의 전화 앱을 여는 링크다.
 
+## 시설 예약
+
+마이 힐스 연동을 설명하는 가상 시설 예약 흐름이다. 브라우저 통화나 텍스트 시뮬레이터에서 “내일 오전에 헬스장 예약하고 싶어요”라고 말한다. 헬스장·독서실·게스트하우스를 지원하며, 시간이 없으면 가까운 빈 시간 두 개까지 제안한다. 되읽기 후 음성이나 1번 버튼으로 동의하면 모의 문자가 기록된다. 담당자는 [확장 요청 목록](http://localhost:8000/staff/requests)에서 확인한다.
+
+```powershell
+docker compose run --rm -T --build app alembic upgrade head
+docker compose run --rm -T app python -m app.voice.prepare_audio
+docker compose run --rm -e LLM_PROVIDER=rule app python -m app.voice.text_simulator
+```
+
 ## 재전화와 공지 안내
 
 ```powershell

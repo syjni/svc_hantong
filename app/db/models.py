@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Text,
     UniqueConstraint,
     func,
@@ -79,6 +80,34 @@ class Fee(Base):
     amount: Mapped[int]
     due_date: Mapped[date]
     paid: Mapped[bool | None] = mapped_column(server_default=text("false"))
+
+
+class Facility(Base):
+    __tablename__ = "facility"
+    __table_args__ = (CheckConstraint("0 <= opens AND opens < closes AND closes <= 24 AND capacity > 0", name="ck_facility_hours"),)
+
+    code: Mapped[str] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    opens: Mapped[int]
+    closes: Mapped[int]
+    capacity: Mapped[int]
+
+
+class ExtensionRequest(Base):
+    __tablename__ = "extension_request"
+    __table_args__ = (Index("ix_extension_request_schedule", "kind", "resource", "scheduled_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(unique=True)
+    call_id: Mapped[int] = mapped_column(ForeignKey("call.id", ondelete="CASCADE"))
+    household_id: Mapped[int] = mapped_column(ForeignKey("household.id"))
+    kind: Mapped[str]
+    resource: Mapped[str]
+    scheduled_at: Mapped[datetime]
+    detail: Mapped[str | None]
+    sms_body: Mapped[str | None]
+    sms_status: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class Call(Base):

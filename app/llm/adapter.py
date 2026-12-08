@@ -2,7 +2,7 @@ import json
 import os
 
 from openai import OpenAI, OpenAIError
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from app.dialog.slots import Slots
 from app.llm.contracts import AdapterError, DialogState, OUTPUT_TYPES, RecentTurns, TurnAdapter
@@ -34,6 +34,10 @@ INSTRUCTIONS = {
 }
 
 
+class ExtensionRewrite(BaseModel):
+    corrected_text: str | None = Field(max_length=400)
+
+
 class OpenAIAdapter:
     uses_llm = True
 
@@ -45,21 +49,30 @@ class OpenAIAdapter:
     def interpret(
         self, state: DialogState, utterance: str, slots: Slots, recent_turns: RecentTurns,
     ) -> str:
+        return self._parse(
+            f"{COMMON}\n{INSTRUCTIONS[state]}",
+            {"slots": slots.model_dump(exclude_none=True), "recent_turns": recent_turns[-4:], "utterance": utterance},
+            OUTPUT_TYPES[state],
+            1000,
+        ).model_dump_json()
+
+    def correct_extension(self, kind: str, utterance: str) -> str | None:
+        return self._parse(
+            "한통의 확장 요청에서 명확한 음성 인식 오기만 바로잡는다. "
+            "대상, 날짜, 시간, 숫자, 위험, 부정은 그대로 보존하고 새 사실이나 동의를 추측하지 않는다. "
+            "근거가 없으면 corrected_text는 null이다.",
+            {"kind": kind, "utterance": utterance}, ExtensionRewrite, 240,
+        ).corrected_text
+
+    def _parse(self, instructions: str, request: dict, schema: type[BaseModel], max_tokens: int) -> BaseModel:
         try:
             reasoning = {"reasoning": {"effort": self.reasoning_effort}} if self.reasoning_effort else {}
             response = self.client.responses.parse(
                 model=self.model,
-                instructions=f"{COMMON}\n{INSTRUCTIONS[state]}",
-                input=json.dumps(
-                    {
-                        "slots": slots.model_dump(exclude_none=True),
-                        "recent_turns": recent_turns[-4:],
-                        "utterance": utterance,
-                    },
-                    ensure_ascii=False,
-                ),
-                text_format=OUTPUT_TYPES[state],
-                max_output_tokens=1000,
+                instructions=instructions,
+                input=json.dumps(request, ensure_ascii=False),
+                text_format=schema,
+                max_output_tokens=max_tokens,
                 store=False,
                 **reasoning,
             )
@@ -67,7 +80,7 @@ class OpenAIAdapter:
             raise AdapterError("LLM response unavailable") from exc
         if response.status != "completed" or response.output_parsed is None:
             raise AdapterError("LLM response was incomplete or refused")
-        return response.output_parsed.model_dump_json()
+        return response.output_parsed
 
 
 def build_adapter(provider: str | None = None) -> TurnAdapter:

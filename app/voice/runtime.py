@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.actions.handoff import HandoffEvent, queue_handoff, record_handoff
+from app.actions.extensions import ExtensionSubmission, save_extension
 from app.actions.lookups import (
     RECENT_REFERENCE, LookupKind, TransferTarget, find_household_by_number, find_tickets, latest_notice,
     latest_ticket, lookup_kind, notice_reply, notice_topic, requested_ticket, ticket_reply, ticket_title,
@@ -19,14 +20,15 @@ from app.db.models import Call, CallTurn, Household, Ticket
 from app.dialog.address import without_addresses
 from app.dialog.endpoint import unfinished_utterance
 from app.dialog.repeat import asks_to_repeat, repeat_prompt
-from app.dialog.state_machine import CONFIRMED, REJECTED, Dialog, SaveRequest, Turn, handoff_target
+from app.dialog.state_machine import CONFIRMED, END, REJECTED, Dialog, SaveRequest, Turn, handoff_target
 from app.dialog.templates import ASK_FURTHER_HELP, FURTHER_HELP, receipt_confirmation
-from app.llm.contracts import DialogState
+from app.llm.contracts import AdapterError, DialogState
 from app.llm.rules import normalize_leak_transcript
 from app.safety.hazards import WATER_CONTACT, HazardGate, HazardRule, RiskAction, RiskDecision, inspect_risk
 from app.safety.privacy import PrivacyAction, PrivacyDecision, inspect_privacy, privacy_rules
 from app.settings import get_notice_stale_hours
 from app.voice.channels import CallChannel, Dtmf
+from app.voice.extensions import UNVERIFIED, ExtensionFlow
 
 DECLINED_OFFER = REJECTED | {"괜찮아요", "아니 괜찮아요", "아니요 괜찮아요", "아뇨 괜찮아요", "연결 안 해도 돼요"}
 OFFER_DECLINED_REPLY = f"알겠어요. {FURTHER_HELP}"
@@ -48,6 +50,7 @@ class InputDecision:
     hazard_candidate: HazardRule | None = None
     privacy_action: PrivacyAction | None = None
     repeat: bool = False
+    extension: ExtensionSubmission | None = None
 
 
 class CallRuntime:
@@ -68,6 +71,7 @@ class CallRuntime:
         self.from_number = from_number
         self.now = now
         self.hazards = HazardGate()
+        self.extension = ExtensionFlow()
         self.verified_home: tuple[str, str] | None = None
         self._deferred: PrivacyDecision | None = None
         self._office_offered = False
@@ -111,9 +115,11 @@ class CallRuntime:
             household = db.get(Household, call.household_id) if call.household_id is not None else None
             verified_home = (household.building, household.unit) if household else None
             call_id = call.id
+            self.household_id = call.household_id
             if new_id is not None:
                 db.add(CallTurn(call_id=new_id, seq=1, speaker="hantong", text=greeting, state="GREETING"))
         self.call_id = call_id
+        self.extension.call_id = call_id
         self.verified_home = verified_home
         self._last_prompt = greeting
         return greeting
@@ -121,7 +127,7 @@ class CallRuntime:
     @property
     def can_receive_dtmf(self) -> bool:
         return (
-            not self.closed and self.dialog.can_confirm and not self.hazards.pending
+            not self.closed and (self.dialog.can_confirm or self.extension.can_confirm) and not self.hazards.pending
             and self._deferred is None and self._address_confirmation is None
             and self._recent_confirmation is None and self._lookup_offer is None and not self._office_offered
         )
@@ -144,6 +150,7 @@ class CallRuntime:
         reply = self._apply(
             planned.turn, planned.text, log_state=planned.log_state, hazard=planned.hazard,
             hazard_utterance=planned.hazard_utterance, lookup_text=planned.lookup_text,
+            extension=planned.extension,
         )
         self.reply_slow = planned.repeat
         if reply and not planned.repeat:
@@ -172,6 +179,7 @@ class CallRuntime:
                 return self._guard(RiskDecision(RiskAction.HANDOFF, pending.rule), private, private.text)
             explicit_risk = inspect_risk(raw, water_context=self._water_context(raw))
             if explicit_risk is None or explicit_risk.action == RiskAction.NO_CONTACT:
+                self.extension.reset()
                 self._deferred = None
                 self._office_offered = False
                 self._lookup_offer = self._address_confirmation = self._recent_confirmation = None
@@ -212,6 +220,33 @@ class CallRuntime:
         normalized = normalize_leak_transcript(private.text)
         if normalized != private.text and inspect_rewrite(normalized) is not None:
             return intercepted
+        if (
+            self.dialog.state in {DialogState.INTENT, DialogState.AS_SAVED}
+            and not (self._address_confirmation or self._recent_confirmation or self._office_offered or self._lookup_offer)
+        ):
+            if END.fullmatch(normalized.rstrip(" .!?。？！")) or lookup_kind(normalized):
+                if self.extension.active:
+                    self.extension.reset()
+            else:
+                def rewrite_extension(kind: str, utterance: str) -> str | None:
+                    correct = getattr(self.dialog.adapter, "correct_extension", None)
+                    if correct is None:
+                        return None
+                    if self.dialog.on_llm_start:
+                        self.dialog.on_llm_start()
+                    self.dialog.llm_called = True
+                    try:
+                        corrected = correct(kind, utterance)
+                    except AdapterError:
+                        return None
+                    if corrected and corrected != utterance and inspect_rewrite(corrected) is None:
+                        return corrected
+                    return None
+
+                if reply := self.extension.accept(normalized, self.sessions, self.household_id, self.now(), rewrite_extension):
+                    return intercepted or InputDecision(
+                        Turn(reply.text), text, log_state=reply.state, extension=reply.submission,
+                    )
         original = text if remaining != raw else private.text
         turn = self._normal_turn(normalized, original_text=original, inspect_rewrite=inspect_rewrite)
         return intercepted or InputDecision(turn, text, lookup_text=turn.lookup_text or lookup_text)
@@ -225,7 +260,9 @@ class CallRuntime:
         if private.action is not None or (risk and risk.action in {RiskAction.HANDOFF, RiskAction.CONFIRM}):
             self._address_confirmation = None
             self._recent_confirmation = None
+            self.extension.selected = None
         if risk and risk.action == RiskAction.HANDOFF:
+            self.extension.reset()
             self.hazards.pending = None
             deferred, self._deferred = self._deferred, None
             self._office_offered = False
@@ -349,6 +386,7 @@ class CallRuntime:
     def _apply(
         self, turn: Turn, resident_text: str | None = None, *, log_state: str | None = None,
         hazard: HazardRule | None = None, hazard_utterance: str | None = None, lookup_text: str | None = None,
+        extension: ExtensionSubmission | None = None,
     ) -> str:
         if self.call_id is None:
             raise RuntimeError("Start the call before applying a turn")
@@ -360,10 +398,23 @@ class CallRuntime:
         sms_id = None
         handoff_target = None
         handoff_reason = None
+        extension_saved = False
         hazard_type = hazard.id if hazard is not None else None
         try:
             with self.sessions.begin() as db:
                 call = db.scalars(select(Call).where(Call.id == self.call_id).with_for_update()).one()
+                if extension is not None:
+                    request = save_extension(db, call, extension, self.now())
+                    if request is not None:
+                        reply = self.extension.receipt(request)
+                        extension_saved = True
+                        call.outcome = call.outcome or extension.kind
+                    elif call.household_id is not None and (home := db.get(Household, call.household_id)) is not None:
+                        unavailable = self.extension.unavailable(db, home, self.now())
+                        reply, log_state = unavailable.text, unavailable.state
+                    else:
+                        self.extension.reset()
+                        reply = UNVERIFIED
                 if turn.lookup is not None:
                     log_state = f"{turn.lookup.upper()}_LOOKUP"
                     reply = self._lookup(
@@ -446,7 +497,9 @@ class CallRuntime:
                         reason=handoff_reason, hazard_type=hazard_type, active_call=not closing,
                     )
         except SQLAlchemyError:
-            if turn.lookup is not None:
+            if extension is not None:
+                reply = "지금은 요청을 저장할 수 없어요. 다시 말씀해 주세요."
+            elif turn.lookup is not None:
                 self._lookup_offer = None
                 reply = "지금은 조회할 수 없어요. 잠시 뒤 다시 시도해 주세요."
             elif turn.direct_handoff is not None or turn.lookup_handoff is not None:
@@ -463,6 +516,9 @@ class CallRuntime:
             event = None
             reply_seq = None
             sms_id = None
+        else:
+            if extension_saved:
+                self.extension.reset()
 
         if sms_id is not None:
             with self.sessions() as db:

@@ -2,6 +2,7 @@ from app.dialog.state_machine import FAREWELL, GREETING, LEAK_LOCATION, PARTIAL_
 from app.dialog.templates import ASK_FURTHER_HELP, BUTTON_CONFIRMATION
 from app.safety.hazards import hazard_rules
 from app.safety.privacy import ADDRESS_CONFIRMATION, privacy_rules
+from app.voice.extensions import FIXED_PROMPTS
 from app.voice.runtime import OFFER_DECLINED_REPLY, RECENT_NOT_FOUND, RESUME_AFTER_DENIAL, RESUME_REGISTERED
 from app.voice.speech import PromptCache, sentences
 
@@ -24,6 +25,7 @@ def fixed_sentences() -> set[str]:
         "문자로도 보내 드릴게요.", "담당자가 확인해서 방문 일정을 알려 드릴게요.",
         "공지를 읽어 드릴게요.", "관리사무소로 연결해 드릴까요?",
         *privacy_rules().messages.model_dump().values(),
+        *FIXED_PROMPTS,
         *(question for choices in QUESTIONS.values() for question in choices),
     }
     for rule in hazard_rules():
