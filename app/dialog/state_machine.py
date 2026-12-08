@@ -5,6 +5,7 @@ from typing import cast
 from pydantic import ValidationError
 
 from app.dialog.slots import Slots
+from app.dialog.templates import readback
 from app.llm.contracts import (
     AdapterError, ConfirmOutput, DialogState, IntakeOutput, IntentOutput,
     OUTPUT_TYPES, Output, TurnAdapter,
@@ -124,7 +125,7 @@ class Dialog:
             self._question = None
             self._failures = 0
             self._awaiting_agreement = True
-            return Turn(self._readback())
+            return Turn(readback(self.slots))
 
         self.state = DialogState.AS_INTAKE
         field = missing[0]
@@ -149,22 +150,3 @@ class Dialog:
     def _handoff(self) -> Turn:
         self.state = DialogState.HANDOFF
         return Turn(save=SaveRequest(agreed=False, handoff_reason="retry_exceeded"))
-
-    def _readback(self) -> str:
-        slots = self.slots
-        since = cast(str, slots.started_at_raw)
-        if not since.endswith("부터"):
-            since += "부터"
-        description = (slots.symptom or "").rstrip(" .!?。？！")
-        readback = (
-            f"확인할게요. {slots.location}에서 {since} {description}. "
-            f"정도는 ‘{slots.severity}’라고 하셨어요."
-        )
-        hazard = {
-            "있음": "가까이에 전등이나 콘센트가 있어요.",
-            "없음": "가까이에 전등이나 콘센트는 없어요.",
-            "모르겠다": "전등이나 콘센트가 가까운지는 확인이 필요해요.",
-        }
-        if slots.hazard_nearby is not None:
-            readback += f" {hazard[slots.hazard_nearby]}"
-        return readback + " 맞으세요?"

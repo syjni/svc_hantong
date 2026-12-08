@@ -73,10 +73,18 @@ def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(ses
 
     result = run_call(TextChannel(read, lines.append), runtime)
     assert lines[1] == "한통: 집 안 어디에서 그래요?"
-    assert "확인할게요. 욕실에서" in lines[-3]
-    assert "확인할게요. 주방에서" in lines[-2]
+    assert "욕실에서 어제부터 물이 샌다고 하셨어요." in lines[-3]
+    assert lines[-2] == (
+        "한통: 주방에서 어제부터 물이 샌다고 하셨어요. "
+        "가끔 한 방울씩 떨어지고, 근처에 전등이나 콘센트는 없다고 하셨어요. 맞으세요?"
+    )
     assert "욕실" not in lines[-2]
-    assert lines[-1].count(result.ticket_no) == 2
+    assert result.ticket_no not in lines[-1]
+    assert lines[-1].count(", 번이에요.") == 2
+    assert "문자로도 보내 드릴게요." in lines[-1]
+    assert "담당자가 확인해서 방문 일정을 알려 드릴게요." in lines[-1]
+    assert "하자보수 처리 기한은 12월 23일이에요." in lines[-1]
+    assert lines[-1].endswith("더 도와드릴 일 있으세요?")
     assert result.status == "RECEIVED"
     assert adapter.states == [
         DialogState.INTENT, DialogState.AS_INTAKE, DialogState.AS_INTAKE, DialogState.AS_CONFIRM,

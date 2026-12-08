@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.actions.tickets import SavedTicket, save_ticket
 from app.db.models import Call, CallTurn
 from app.dialog.state_machine import Dialog, Turn
+from app.dialog.templates import receipt_confirmation
 from app.llm.contracts import DialogState
 from app.voice.channels import CallChannel
 
@@ -94,10 +95,7 @@ class CallRuntime:
                     if not closing:
                         self.dialog.state = DialogState.AS_SAVED if received else DialogState.HANDOFF
                         if received:
-                            reply = (
-                                f"접수됐어요. 접수번호는 {saved.ticket_no}, "
-                                f"다시 한 번, {saved.ticket_no}예요."
-                            )
+                            reply = receipt_confirmation(saved.ticket_no, saved.due_date)
                         elif not reply:
                             reply = "담당자가 확인할 수 있게 남겼어요."
                 if closing:
