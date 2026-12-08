@@ -30,6 +30,19 @@ docker compose run --rm --volume "${kit}:/seed-input:ro" app python -m seed --da
 
 공지와 접수는 DB에 추가한다. 기존 접수번호와 동일한 데이터, 동·제목·등록 시각이 같은 공지는 재실행 시 생략한다. 접수 CSV가 가리키는 가상 세대가 없으면 함께 만든다. 페르소나·시나리오·STT 오입력 등 테스트 파일은 읽고 행 수를 출력하며, 가상 테스트 자료의 `reviewed` 값은 원문 그대로 읽는다.
 
+## 텍스트 통화
+
+고정 누수 접수 시나리오는 규칙 기반 어댑터로 실행할 수 있다. 각 실행은 가상 단지에 새 통화를 만들고, 마지막 줄에 DB 저장 상태를 출력한다.
+
+```powershell
+docker compose run --rm --build -e LLM_PROVIDER=rule app python -m app.voice.text_simulator --demo
+docker compose run --rm -e LLM_PROVIDER=rule app pytest -q
+```
+
+직접 입력할 때는 `--demo`를 빼고 실행한다. `/종료`를 입력하거나 입력을 끝내면 통화가 종료된다. 동의 전 진행 중이던 접수는 `NEEDS_INFO`로 남는다.
+
+기본값은 `LLM_PROVIDER=rule`이다. 실제 OpenAI API를 사용하려면 저장소 루트의 `.env`에 `LLM_PROVIDER=openai`, 사용 가능한 `LLM_MODEL`, `LLM_API_KEY`를 설정한다. API에는 현재 발화·슬롯과 최근 최대 4턴이 전송되므로 이 단계의 시뮬레이터에는 가상 데이터만 입력한다.
+
 ## 기준 문서 동기화
 
 원본을 수정한 뒤 저장소 루트에서 실행한다. `docs/`의 네 기준 문서를 상위 `SVC_Seoul_AI` 폴더의 원본으로 덮어쓴다.

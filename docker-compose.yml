@@ -17,6 +17,9 @@ services:
     build: .
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-hantong}:${POSTGRES_PASSWORD:-hantong-local}@db:5432/${POSTGRES_DB:-hantong}}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-rule}"
+      LLM_MODEL: "${LLM_MODEL:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
     depends_on:
       db:
         condition: service_healthy
