@@ -19,14 +19,14 @@ from websockets.exceptions import WebSocketException
 from app.actions.deadline import KST, korean_datetime
 from app.db.models import Call, SMSLog, Ticket
 from app.db.session import get_engine
-from app.dialog.templates import receipt_confirmation
+from app.dialog.templates import receipt_confirmation, ticket_serial
 from app.voice.speech import SAMPLE_RATE, synthesizer
 
 ORIGIN = "http://127.0.0.1:8000"
 SOCKET = "ws://127.0.0.1:8000/call/ws"
 INTAKE = (
     "물이 새요.",
-    "욕실 천장에서 어제부터 물이 가끔 한 방울씩 떨어져요.",
+    "물이 새는 곳은 욕실 천장이에요. 어제부터 가끔 한 방울씩 떨어져요.",
     "가까이에 전등이나 콘센트는 없어요.",
     "아니요, 욕실 말고 주방이에요.",
     "네, 맞아요.",
@@ -48,8 +48,9 @@ def demo_pcm(utterance: str) -> bytes:
 
 async def send_utterance(socket, pcm: bytes, *, streaming: bool, silence_ms: int) -> None:
     if streaming:
+        lead_in = bytes(SAMPLE_RATE)  # 500 ms of PCM silence before the synthetic utterance.
         silence = bytes(round(SAMPLE_RATE * silence_ms / 1000) * 2)
-        frames = pcm + silence
+        frames = lead_in + pcm + silence
         for start in range(0, len(frames), 3200):
             chunk = frames[start:start + 3200]
             await socket.send(chunk)
@@ -114,9 +115,12 @@ def csrf(html: str) -> str:
 
 def read_messages(ticket_id: int, expected_count: int) -> list[SMSLog]:
     with Session(get_engine()) as db:
+        public_number = ticket_serial(db.get(Ticket, ticket_id).ticket_no)
         messages = db.scalars(select(SMSLog).where(SMSLog.ticket_id == ticket_id).order_by(SMSLog.id)).all()
     if len(messages) != expected_count or any(message.status != "SIMULATED" for message in messages):
         raise DemoError(f"보낸 문자 패널에서 모의 발송 {expected_count}건을 확인하지 못했어요.")
+    if any(f"접수번호 {public_number}" not in (message.body or "").splitlines() for message in messages):
+        raise DemoError("문자 본문의 접수번호가 담당자 상세의 접수번호와 일치하지 않아요.")
     return list(messages)
 
 

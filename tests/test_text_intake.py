@@ -275,7 +275,8 @@ def test_reset_removes_only_finished_simulations_and_restores_seed(sessions):
         assert db.get(SMSLog, demo_seed_sms_id) is None and db.get(SMSLog, actual_seed_sms_id) is not None
 
 
-def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(sessions):
+@pytest.mark.parametrize("agreement", ["네 맞아요", '네, 맞아요."', "네, 맞아요.”"])
+def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(sessions, agreement):
     adapter = CountingAdapter()
     with sessions.begin() as db:
         complex_ = Complex(name="접수 문자 검증 단지", office_phone="010-0000-0000")
@@ -289,11 +290,12 @@ def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(ses
     assert DEMO_UTTERANCES[0] == "물이 새요"
     assert DEMO_UTTERANCES[-2:] == ("아니 욕실 말고 주방", "네 맞아요")
 
-    turns, lines = iter(DEMO_UTTERANCES), []
+    utterances = (*DEMO_UTTERANCES[:-1], agreement)
+    turns, lines = iter(utterances), []
 
     def read():
         utterance = next(turns, None)
-        if utterance == "네 맞아요":
+        if utterance == agreement:
             with sessions() as db:
                 assert db.scalar(select(Ticket).where(Ticket.call_id == runtime.call_id)) is None
         return utterance
@@ -334,7 +336,7 @@ def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(ses
         turns = db.scalars(
             select(CallTurn).where(CallTurn.call_id == runtime.call_id).order_by(CallTurn.seq)
         ).all()
-        assert [turn.text for turn in turns if turn.speaker == "resident"] == list(DEMO_UTTERANCES)
+        assert [turn.text for turn in turns if turn.speaker == "resident"] == list(utterances)
         assert db.get(Call, runtime.call_id).ended_at == NOW
 
 

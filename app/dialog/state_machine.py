@@ -122,9 +122,10 @@ class Dialog:
             return Turn("이번 요청은 처리가 끝났어요.")
 
         if self.state == DialogState.AS_CONFIRM:
-            if answer in CONFIRMED:
+            confirmation = answer.rstrip(" .!?。？！\"'”’")
+            if confirmation in CONFIRMED:
                 return self._confirm(original)
-            if answer in REJECTED:
+            if confirmation in REJECTED:
                 return self._ask_correction(original)
 
         try:
