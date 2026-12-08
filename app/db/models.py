@@ -110,6 +110,14 @@ class ExtensionRequest(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class VirtualDevice(Base):
+    __tablename__ = "virtual_device"
+
+    household_id: Mapped[int] = mapped_column(ForeignKey("household.id", ondelete="CASCADE"), primary_key=True)
+    code: Mapped[str] = mapped_column(primary_key=True)
+    is_on: Mapped[bool]
+
+
 class Call(Base):
     __tablename__ = "call"
 

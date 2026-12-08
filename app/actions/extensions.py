@@ -2,12 +2,15 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST, korean_datetime
-from app.db.models import Call, Complex, ExtensionRequest, Facility, Household
+from app.db.models import Call, Complex, ExtensionRequest, Facility, Household, VirtualDevice
 from app.dialog.schedule import meeting_time
 from app.sms.channels import MockSmsChannel
+
+DEVICE_LABELS = {"living_room_light": "거실 불", "boiler": "보일러"}
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,14 @@ def save_extension(db: Session, call: Call, submission: ExtensionSubmission, now
             )
             request.sms_body = body
             request.sms_status = MockSmsChannel().send(home.mobile_phone, body).status
+    if submission.kind == "device":
+        if submission.resource not in DEVICE_LABELS or submission.detail not in {"on", "off"}:
+            return None
+        is_on = submission.detail == "on"
+        db.execute(
+            insert(VirtualDevice).values(household_id=home.id, code=submission.resource, is_on=is_on)
+            .on_conflict_do_update(index_elements=["household_id", "code"], set_={"is_on": is_on})
+        )
     db.add(request)
     db.flush()
     return request

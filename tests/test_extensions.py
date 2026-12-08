@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.actions.deadline import KST
-from app.db.models import Complex, ExtensionRequest, Household, Ticket
+from app.db.models import Complex, ExtensionRequest, Household, Ticket, VirtualDevice
 from app.db.session import get_engine
 from app.dialog.schedule import spoken_clock, spoken_date
 from app.dialog.state_machine import Dialog
@@ -206,3 +206,55 @@ def test_service_with_gas_smell_hands_off_without_request(context):
     call.receive(SERVICE)
     assert "관리사무소로 연결" in call.receive("욕실 청소요. 그런데 집에서 가스 냄새가 나요.")
     assert not call.can_receive_dtmf and requests(context, call) == []
+
+
+def device_state(context, code):
+    sessions, home = context
+    with sessions() as db:
+        return db.get(VirtualDevice, (home, code))
+
+
+def test_device_affirmation_updates_virtual_state_once(context):
+    provider_id = f"test-{uuid4()}"
+    for _ in range(2):
+        call = new_call(context, provider_id=provider_id)
+        assert "보일러를 켤까요?" in call.receive("보일러 켜 줘.")
+        assert call.can_receive_dtmf
+        assert "보일러를 켰어요" in call.receive(Dtmf("1"))
+        call.finish()
+    assert device_state(context, "boiler").is_on
+    assert len(requests(context, call)) == 1
+
+
+def test_device_refusal_leaves_virtual_state_unchanged(context):
+    call = new_call(context)
+    call.receive("거실 불 꺼 줘.")
+    assert "바꿀까요" in call.receive(Dtmf("2"))
+    assert not call.can_receive_dtmf
+    assert device_state(context, "living_room_light") is None and requests(context, call) == []
+
+
+def test_device_correction_consent_applies_only_the_new_action(context):
+    call = new_call(context)
+    call.receive("거실 불 켜 줘.")
+    assert "거실 불을 끌까요?" in call.receive("아니요, 켜지 말고 꺼 줘.")
+    assert device_state(context, "living_room_light") is None
+    assert "거실 불을 껐어요" in call.receive("네.")
+    assert device_state(context, "living_room_light").is_on is False
+
+
+@pytest.mark.parametrize("speech", ["가스 보일러 켜 줘.", "윗집 거실 불 꺼 줘."])
+def test_prohibited_device_control_has_no_writes(context, speech):
+    call = new_call(context)
+    reply = call.receive(speech)
+    assert "가스 기기는" in reply or "등록된 세대의 기기만" in reply
+    assert not call.can_receive_dtmf and requests(context, call) == []
+    assert device_state(context, "boiler") is None and device_state(context, "living_room_light") is None
+
+
+def test_device_actuation_never_overrides_a_hazard(context):
+    call = new_call(context)
+    call.receive("거실 불 꺼 줘.")
+    assert "관리사무소로 연결" in call.receive("거실 불 꺼 줘. 집에서 가스 냄새가 나요.")
+    assert not call.can_receive_dtmf and requests(context, call) == []
+    assert device_state(context, "living_room_light") is None

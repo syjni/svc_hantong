@@ -7,12 +7,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.actions.deadline import KST, korean_datetime
-from app.actions.extensions import ExtensionSubmission, available_slots
+from app.actions.extensions import DEVICE_LABELS, ExtensionSubmission, available_slots
 from app.db.models import ExtensionRequest, Facility, Household
+from app.dialog.korean import with_particle
 from app.dialog.schedule import DAY, PERIOD, meeting_time, spoken_clock, spoken_date
 from app.dialog.state_machine import CONFIRMED, REJECTED
 from app.dialog.templates import BUTTON_CONFIRMATION, FURTHER_HELP
 from app.safety.config import compact
+from app.safety.privacy import privacy_rules
 
 FACILITIES = {"헬스장": "gym", "체력단련실": "gym", "독서실": "study", "게스트하우스": "guest"}
 RESERVATION_INTAKE = "RESERVATION_INTAKE"
@@ -22,6 +24,14 @@ RESERVATION_DONE = "RESERVATION_DONE"
 SERVICE_INTAKE = "SERVICE_INTAKE"
 SERVICE_CONFIRM = "SERVICE_CONFIRM"
 SERVICE_DONE = "SERVICE_DONE"
+DEVICE_INTAKE = "DEVICE_INTAKE"
+DEVICE_CONFIRM = "DEVICE_CONFIRM"
+DEVICE_DONE = "DEVICE_DONE"
+EXTENSION_STATES = {
+    "reservation": (RESERVATION_INTAKE, RESERVATION_DONE),
+    "service": (SERVICE_INTAKE, SERVICE_DONE),
+    "device": (DEVICE_INTAKE, DEVICE_DONE),
+}
 UNVERIFIED = "등록된 세대가 확인되지 않아 요청을 진행할 수 없어요. 관리사무소에 문의해 주세요."
 CANCELED = "요청을 취소했어요."
 ASK_FACILITY = "어느 시설을 예약할까요? 헬스장, 독서실, 게스트하우스 중에서 말씀해 주세요."
@@ -37,8 +47,15 @@ ASK_SERVICE_DATE = "언제 필요하세요? 원하시는 날짜를 말씀해 주
 ASK_SERVICE_DETAIL = "어떤 도움이 필요한지 말씀해 주세요."
 SERVICE_READY = "요청 내용을 확인했어요."
 SERVICE_SAVED = "생활 서비스 요청을 담당자에게 남겼어요."
+DEVICE_READY = "말씀하신 기기를 확인했어요."
+ASK_DEVICE = "거실 불이나 보일러 중 어느 쪽을 말씀하셨나요?"
+ASK_DEVICE_ACTION = "켜 드릴까요, 꺼 드릴까요?"
+DEVICE_OTHER_HOME = "발신 번호가 등록된 세대의 기기만 확인할 수 있어요."
+GAS_DEVICE_REFUSAL = "가스 기기는 전화로 조작할 수 없어요. 관리사무소에 문의해 주세요."
+DEVICE_SAVED = "가상 기기에 반영했어요."
 FIXED_PROMPTS = (UNVERIFIED, CANCELED, ASK_FACILITY, ASK_DATE, ASK_TIME, ASK_CHANGE, AVAILABLE, NO_SLOT,
-                 NO_ALTERNATIVE, ASK_CHOICE, RESERVED, ASK_SERVICE_DATE, ASK_SERVICE_DETAIL, SERVICE_READY, SERVICE_SAVED)
+                 NO_ALTERNATIVE, ASK_CHOICE, RESERVED, ASK_SERVICE_DATE, ASK_SERVICE_DETAIL, SERVICE_READY, SERVICE_SAVED,
+                 DEVICE_READY, ASK_DEVICE, ASK_DEVICE_ACTION, DEVICE_OTHER_HOME, GAS_DEVICE_REFUSAL, DEVICE_SAVED)
 CANCEL = re.compile(r"취소|(?:예약|신청)(?:은|는|을|를)?\s*(?:안\s*할|하지\s*[마않]|하고\s*싶지)|그만할")
 SERVICE = re.compile(r"이사|청소(?!기)|세탁(?!기)")
 SERVICE_REQUEST = re.compile(r"업체|신청|연결|불러|맡겨|예약|부탁")
@@ -46,6 +63,12 @@ SERVICE_ONLY = re.compile(
     r"(?:(?:이사|청소|세탁|생활서비스)(?:는|은|을|를|로)?(?:업체)?|업체|연결|신청|예약|부탁|"
     r"좀|불러|맡겨|해|주세요|줘|가능할까요|가능하세요|하고싶어요|이면좋겠어요|이에요|예요|이요|요|로)*"
 )
+DEVICE = re.compile(r"거실\s*(?:불|등|조명)|보일러")
+DEVICE_ON = re.compile(r"(?<![가-힣])(?:켜|틀어|켰으면)\s*(?:줘|주|봐|달|놔|요|\W|$)")
+DEVICE_OFF = re.compile(r"(?<![가-힣])(?:꺼|껐으면)\s*(?:줘|주|봐|달|놔|요|\W|$)")
+GAS_DEVICE = re.compile(r"가스\s*(?:밸브|레인지|렌지|버너|보일러|기기|불|차단기)|가스(?=\s*[를는]?\s*(?:켜|꺼|잠가|열어|닫아|틀어))")
+GAS_VALVE_ACTION = re.compile(r"(?:잠가|열어|닫아)\s*(?:줘|주|봐|달|요|\W|$)")
+DEVICE_NEGATION = re.compile(r"(?:켜|끄|틀)지\s*(?:마|말|않)|안\s*(?:켜|꺼|틀어)")
 
 
 def facility_code(text: str) -> str | None:
@@ -95,7 +118,9 @@ class ExtensionFlow:
         rewrite: Callable[[str, str], str | None],
     ) -> ExtensionReply | None:
         if not self.active:
-            if SERVICE.search(text) and SERVICE_REQUEST.search(text):
+            if is_gas_control(text) or (DEVICE.search(text) and device_action(text)):
+                kind = "device"
+            elif SERVICE.search(text) and SERVICE_REQUEST.search(text):
                 kind = "service"
             elif is_reservation(text):
                 kind = "reservation"
@@ -103,9 +128,10 @@ class ExtensionFlow:
                 return None
         else:
             kind = self.kind
-        intake_state, done_state = (
-            (SERVICE_INTAKE, SERVICE_DONE) if kind == "service" else (RESERVATION_INTAKE, RESERVATION_DONE)
-        )
+        intake_state, done_state = EXTENSION_STATES[kind]
+        if kind == "device" and (denial := device_denial(text)):
+            self.reset()
+            return ExtensionReply(denial, DEVICE_DONE)
         if CANCEL.search(text):
             self.reset()
             return ExtensionReply(CANCELED, done_state)
@@ -127,6 +153,8 @@ class ExtensionFlow:
 
         if kind == "service":
             return self._service(answer, now, rewrite)
+        if kind == "device":
+            return self._device(answer, now, rewrite)
 
         with sessions() as db:
             home = db.get(Household, home_id)
@@ -179,6 +207,31 @@ class ExtensionFlow:
             f"요청하신 내용은 ‘{self.detail}’입니다. 접수할까요? {BUTTON_CONFIRMATION}",
             SERVICE_CONFIRM,
         )
+
+    def _device(self, text: str, now: datetime, rewrite: Callable[[str, str], str | None]) -> ExtensionReply:
+        if not self._extract_device(text):
+            if corrected := rewrite("device", text):
+                if denial := device_denial(corrected):
+                    self.reset()
+                    return ExtensionReply(denial, DEVICE_DONE)
+                self._extract_device(corrected)
+        self.selected = None
+        if self.resource is None:
+            return ExtensionReply(ASK_DEVICE, DEVICE_INTAKE)
+        if self.detail is None:
+            return ExtensionReply(ASK_DEVICE_ACTION, DEVICE_INTAKE)
+        self.selected = now
+        device = with_particle(DEVICE_LABELS[self.resource], "을", "를")
+        action = "켤까요?" if self.detail == "on" else "끌까요?"
+        return ExtensionReply(f"{DEVICE_READY} {device} {action} {BUTTON_CONFIRMATION}", DEVICE_CONFIRM)
+
+    def _extract_device(self, text: str) -> bool:
+        text = re.split(r"말고|아니라", text)[-1]
+        if match := DEVICE.search(text):
+            self.resource = "boiler" if match[0] == "보일러" else "living_room_light"
+        if action := device_action(text):
+            self.detail = action
+        return bool(match or action)
 
     def _choose(self, text: str) -> datetime | None:
         if self.options and re.fullmatch(r"첫\s*번째(?:요)?|첫째(?:요)?|처음\s*시간(?:이요)?", text):
@@ -242,10 +295,40 @@ class ExtensionFlow:
     def unavailable(self, db: Session, home: Household, now: datetime) -> ExtensionReply:
         if self.kind == "service":
             return self._offer_service(now)
+        if self.kind == "device":
+            self.reset()
+            return ExtensionReply(UNVERIFIED, DEVICE_DONE)
         return self._offer(db, home, now)
 
     def receipt(self, request: ExtensionRequest) -> str:
         if request.kind == "service":
             return f"{SERVICE_SAVED} {FURTHER_HELP}"
+        if request.kind == "device":
+            device = with_particle(DEVICE_LABELS[request.resource], "을", "를")
+            action = "켰어요." if request.detail == "on" else "껐어요."
+            return f"{DEVICE_SAVED} {device} {action} {FURTHER_HELP}"
         sms = " 문자로도 보내 드릴게요." if request.sms_status == "SIMULATED" else ""
         return f"{RESERVED}{sms} {FURTHER_HELP}"
+
+
+def device_action(text: str) -> str | None:
+    text = DEVICE.sub(" ", re.split(r"말고|아니라", text)[-1])
+    if DEVICE_ON.search(text):
+        return "on"
+    if DEVICE_OFF.search(text):
+        return "off"
+    return None
+
+
+def device_denial(text: str) -> str | None:
+    if GAS_DEVICE.search(text):
+        return GAS_DEVICE_REFUSAL
+    if DEVICE_NEGATION.search(re.split(r"말고|아니라", text)[-1]):
+        return CANCELED
+    if any(compact(term) in compact(text) for term in privacy_rules().other_households):
+        return DEVICE_OTHER_HOME
+    return None
+
+
+def is_gas_control(text: str) -> bool:
+    return bool(GAS_DEVICE.search(text) and (device_action(text) or GAS_VALVE_ACTION.search(text)))
