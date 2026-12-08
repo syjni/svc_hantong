@@ -21,7 +21,12 @@ CONFIRMED = {
     "네", "예", "응", "맞아요", "네 맞아요", "예 맞아요", "네, 맞아요", "맞습니다", "동의해요", "동의합니다",
 }
 REJECTED = {"아니", "아니요", "아뇨", "틀려요", "아닙니다"}
-END = {"종료", "/종료", "통화 종료", "끊을게요", "이만 끊을게요"}
+END = re.compile(
+    r"(?:(?:네|예|아|그럼|이제|이만)[,\s]+)*"
+    r"(?:/?종료|통화\s*종료|끊을게요|끊겠습니다|끊어\s*주세요|됐어요|됐습니다|고마워요|감사해요|감사합니다)"
+    r"(?:[,.\s]+(?:고마워요|감사해요|감사합니다))?"
+)
+FAREWELL = "네, 전화 주셔서 고마워요. 편안한 하루 보내세요."
 QUESTIONS = {
     "location": ("집 안 어디에서 그래요?", "어느 방에서 그래요?"),
     "symptom": ("어떤 게 불편하세요?", "무슨 일이 있었는지 말씀해 주세요."),
@@ -69,8 +74,8 @@ class Dialog:
         if self.state == DialogState.CLOSING:
             return Turn()
         answer = text.strip().rstrip(" .!?。？！")
-        if answer in END:
-            return self.finish()
+        if END.fullmatch(answer):
+            return self.finish(spoken=True)
         if AGENT_REQUEST.search(answer) and not re.search(r"하지 마|않|싫|필요 없", answer):
             return self.handoff("user_request")
         if self.state in (DialogState.AS_SAVED, DialogState.HANDOFF):
@@ -97,7 +102,7 @@ class Dialog:
         if self.state == DialogState.INTENT:
             intent = cast(IntentOutput, result)
             if intent.intent == "end":
-                return self.finish()
+                return self.finish(spoken=True)
             if intent.intent == "agent":
                 return self.handoff("user_request")
             if intent.intent in ("status", "notice"):
@@ -135,19 +140,12 @@ class Dialog:
         self.slots = self.slots.merge(Slots(hazard_nearby="없음"))
         return self._ask_missing()
 
-    def resume(self) -> Turn:
-        if self.state == DialogState.AS_CONFIRM:
-            return Turn(readback(self.slots) if self._awaiting_agreement else "어느 부분을 고칠까요?")
-        if self.state == DialogState.AS_INTAKE and self._question is not None:
-            return Turn(self._question_text(self._question))
-        return Turn("어떤 도움이 필요하세요?")
-
-    def finish(self) -> Turn:
+    def finish(self, *, spoken: bool = False) -> Turn:
         save = None
         if self.state in (DialogState.AS_INTAKE, DialogState.AS_CONFIRM):
             save = SaveRequest(agreed=False, handoff_reason="disconnected")
         self.state = DialogState.CLOSING
-        return Turn(save=save)
+        return Turn(FAREWELL if spoken else "", save=save)
 
     def _interpret(self, text: str) -> Output:
         json_response = self.adapter.interpret(self.state, text, self.slots, tuple(self.history))

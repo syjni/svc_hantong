@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.actions.handoff import HandoffEvent, queue_handoff, record_handoff
 from app.actions.lookups import (
     LookupKind, TransferTarget, find_household_by_number, find_tickets, latest_notice,
-    notice_reply, requested_ticket, ticket_reply,
+    notice_reply, notice_topic, requested_ticket, ticket_reply,
 )
 from app.actions.tickets import SavedTicket, save_ticket
 from app.db.models import Call, CallTurn, Household, Ticket
@@ -20,6 +20,9 @@ from app.safety.hazards import WATER_CONTACT, HazardGate, HazardRule, RiskAction
 from app.safety.privacy import PrivacyDecision, inspect_privacy, privacy_rules
 from app.settings import get_notice_stale_hours
 from app.voice.channels import CallChannel
+
+DECLINED_OFFER = REJECTED | {"괜찮아요", "아니 괜찮아요", "아니요 괜찮아요", "아뇨 괜찮아요", "연결 안 해도 돼요"}
+OFFER_DECLINED_REPLY = "알겠어요. 더 도와드릴 일 있으세요?"
 
 
 class CallRuntime:
@@ -142,18 +145,19 @@ class CallRuntime:
 
     def _normal_turn(self, text: str) -> Turn:
         answer = text.rstrip(" .!?。？！")
+        declined = " ".join(answer.replace(",", " ").split()) in DECLINED_OFFER
         if self._office_offered:
             self._office_offered = False
             if answer in CONFIRMED:
                 return self.dialog.handoff("privacy_request", target="office")
-            if answer in REJECTED or answer == "괜찮아요":
-                return self.dialog.resume()
+            if declined:
+                return Turn(OFFER_DECLINED_REPLY)
         offer, self._lookup_offer = self._lookup_offer, None
         if offer is not None:
             if answer in CONFIRMED:
                 return Turn(lookup_handoff=offer)
-            if answer in REJECTED or answer == "괜찮아요":
-                return self.dialog.resume()
+            if declined:
+                return Turn(OFFER_DECLINED_REPLY)
         return self.dialog.turn(text)
 
     def preload(self) -> None:
@@ -177,8 +181,9 @@ class CallRuntime:
                 reply, target = ticket_reply(requested_ticket(self._ticket_cache[1], text))
         else:
             home = db.get(Household, call.household_id) if call.household_id is not None else None
-            notice = latest_notice(db, home.complex_id, home.building, text, now) if home and home.complex_id else None
-            reply, target = notice_reply(notice, now, get_notice_stale_hours())
+            topic = notice_topic(text)
+            notice = latest_notice(db, home.complex_id, home.building, topic, now) if home and home.complex_id else None
+            reply, target = notice_reply(notice, now, get_notice_stale_hours(), topic=topic)
         call.outcome = call.outcome or kind
         self._lookup_offer = (kind, target) if target else None
         return reply

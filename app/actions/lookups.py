@@ -71,8 +71,11 @@ def requested_ticket(tickets: list[Ticket], text: str) -> Ticket | None:
     ), None)
 
 
-def latest_notice(db: Session, complex_id: int, building: str, text: str, now: datetime) -> Notice | None:
-    topic = next((topic for topic, terms in NOTICE_TOPICS.items() if any(term in text for term in terms)), None)
+def notice_topic(text: str) -> str | None:
+    return next((topic for topic, terms in NOTICE_TOPICS.items() if any(term in text for term in terms)), None)
+
+
+def latest_notice(db: Session, complex_id: int, building: str, topic: str | None, now: datetime) -> Notice | None:
     query = select(Notice).where(
         Notice.complex_id == complex_id, Notice.is_active.is_(True),
         or_(Notice.building == building, Notice.building.is_(None)),
@@ -111,11 +114,14 @@ def ticket_reply(ticket: Ticket | None) -> tuple[str, TransferTarget | None]:
     return f"{title} 건은 접수됐고 담당자가 확인 중이에요. 일정이 정해지면 문자 드릴게요.", None
 
 
-def notice_reply(notice: Notice | None, now: datetime, stale_hours: int) -> tuple[str, TransferTarget | None]:
+def notice_reply(
+    notice: Notice | None, now: datetime, stale_hours: int, *, topic: str | None,
+) -> tuple[str, TransferTarget | None]:
     if notice is None:
-        return "아직 올라온 공지가 없어요. 관리사무소로 연결해 드릴까요?", "office"
+        missing = f"{topic} 관련 공지는 아직 없어요." if topic else "아직 올라온 공지가 없어요."
+        return f"{missing} 관리사무소로 연결해 드릴까요?", "office"
     updated = notice.updated_at or notice.created_at
-    message = notice.body.strip()
+    message = f"공지를 읽어 드릴게요. {notice.body.strip()}"
     if not message.endswith((".", "!", "?", "。", "！", "？")):
         message += "."
     if updated is None:

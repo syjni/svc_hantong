@@ -88,14 +88,21 @@ def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions
     assert "다른 댁 정보" in runtime.receive("101동 1303호 기사님은 언제 오세요?")
     with sessions.begin() as db:
         db.get(Notice, notice_id).body = "방금 수정한 점검 공지입니다."
-    assert runtime.receive("최신 공지 알려 주세요.") == "방금 수정한 점검 공지입니다. 12월 8일 오후 1시에 올라온 공지예요."
+    assert runtime.receive("최신 공지 알려 주세요.") == (
+        "공지를 읽어 드릴게요. 방금 수정한 점검 공지입니다. 12월 8일 오후 1시에 올라온 공지예요."
+    )
     with sessions.begin() as db:
         db.get(Notice, notice_id).updated_at = NOW - timedelta(days=2)
     assert runtime.receive("승강기 공지 있나요?") == (
         "마지막 공지가 2일 전이라 지금과 다를 수 있어요. "
-        "방금 수정한 점검 공지입니다. 12월 6일 오후 1시에 올라온 공지예요. 관리사무소로 연결해 드릴까요?"
+        "공지를 읽어 드릴게요. 방금 수정한 점검 공지입니다. "
+        "12월 6일 오후 1시에 올라온 공지예요. 관리사무소로 연결해 드릴까요?"
     )
-    assert runtime.receive("소독 공지 있나요?") == "아직 올라온 공지가 없어요. 관리사무소로 연결해 드릴까요?"
+    missing_notice = "소독 관련 공지는 아직 없어요. 관리사무소로 연결해 드릴까요?"
+    assert runtime.receive("소독 공지 있나요?") == missing_notice
+    assert runtime.receive("아니요, 괜찮아요.") == "알겠어요. 더 도와드릴 일 있으세요?"
+    assert runtime.take_handoff() is None and not runtime.closed
+    assert runtime.receive("방역 공지 있나요?") == missing_notice
     assert runtime.receive("네.") == "지금 관리사무소로 연결해 드릴게요."
     event = runtime.take_handoff()
     assert event.target == "office" and event.reason == "notice_lookup" and event.ticket_no is None
@@ -107,6 +114,19 @@ def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions
     assert "등록된 번호로 확인되지 않아" in unregistered.receive("기사님은 언제 오세요?")
     unregistered.finish()
     assert adapter.states == []
+
+
+@pytest.mark.parametrize("closing", ["끊을게요", "됐어요", "네, 고마워요."])
+def test_spoken_goodbye_closes_incomplete_intake(sessions, closing):
+    adapter = CountingAdapter()
+    runtime = new_call(sessions, adapter=adapter)
+    result, lines = play(runtime, ["물이 새요", closing, "주방이에요"])
+    assert lines[-1] == "한통: 네, 전화 주셔서 고마워요. 편안한 하루 보내세요."
+    assert result.status == "NEEDS_INFO" and runtime.closed
+    assert adapter.states == [DialogState.INTENT]
+    with sessions() as db:
+        call = db.get(Call, runtime.call_id)
+        assert call.ended_at is not None
 
 
 def test_reset_removes_only_finished_simulations_and_restores_seed(sessions):
