@@ -1,0 +1,4 @@
+﻿ticket_no,building,unit,contact_phone,location,symptom,defect_type,started_at,started_at_raw,severity,hazard_nearby,access_note,visit_preference,needs_site_check,missing_fields,status,received_at,visit_at,staff_note,notes,reviewed
+HT-1203-901,101,1203,010-0000-1203,욕실 천장,물이 떨어짐,누수,2026-12-01,그저께부터,"가끔, 한 방울씩",없음,도착 전에 전화 주세요,평일 오후,false,,SCHEDULED,2026-12-03 10:12,2026-12-12 14:00,방문 일정 확정,로컬 예시,false
+HT-1205-902,102,801,010-0000-2801,베란다 창틀,창틀 주변이 축축함,결로,2026-12-04,어제부터,아침에 조금,,도착 전에 전화 주세요,,true,,RECEIVED,2026-12-05 09:30,,,로컬 예시,false
+HT-1207-903,103,702,010-0000-3702,거실 벽,가는 금이 감,균열,,얼마 전부터,,,,,true,started_at|severity,NEEDS_INFO,2026-12-07 15:40,,시작 시점과 정도를 확인할 예정,로컬 예시,false
