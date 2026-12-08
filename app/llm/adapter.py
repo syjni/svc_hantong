@@ -25,14 +25,16 @@ INSTRUCTIONS = {
 
 
 class OpenAIAdapter:
-    def __init__(self, client: OpenAI, model: str) -> None:
+    def __init__(self, client: OpenAI, model: str, reasoning_effort: str = "") -> None:
         self.client = client
         self.model = model
+        self.reasoning_effort = reasoning_effort
 
     def interpret(
         self, state: DialogState, utterance: str, slots: Slots, recent_turns: RecentTurns,
     ) -> str:
         try:
+            reasoning = {"reasoning": {"effort": self.reasoning_effort}} if self.reasoning_effort else {}
             response = self.client.responses.parse(
                 model=self.model,
                 instructions=f"{COMMON}\n{INSTRUCTIONS[state]}",
@@ -47,6 +49,7 @@ class OpenAIAdapter:
                 text_format=OUTPUT_TYPES[state],
                 max_output_tokens=1000,
                 store=False,
+                **reasoning,
             )
         except (OpenAIError, ValidationError) as exc:
             raise AdapterError("LLM response unavailable") from exc
@@ -64,6 +67,7 @@ def build_adapter() -> TurnAdapter:
 
     key = os.getenv("LLM_API_KEY", "").strip()
     model = os.getenv("LLM_MODEL", "").strip()
+    reasoning_effort = os.getenv("LLM_REASONING_EFFORT", "").strip().lower()
     if not key or not model:
         raise ValueError("LLM_PROVIDER=openai requires LLM_API_KEY and LLM_MODEL")
-    return OpenAIAdapter(OpenAI(api_key=key, max_retries=0, timeout=8), model)
+    return OpenAIAdapter(OpenAI(api_key=key, max_retries=0, timeout=8), model, reasoning_effort)

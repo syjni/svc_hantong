@@ -64,6 +64,7 @@ def test_openai_environment_switch_sends_one_structured_request(monkeypatch):
         monkeypatch.setenv("LLM_PROVIDER", "openai")
         monkeypatch.setenv("LLM_API_KEY", "test-key")
         monkeypatch.setenv("LLM_MODEL", "configured-test-model")
+        monkeypatch.setenv("LLM_REASONING_EFFORT", "none")
         monkeypatch.setattr(adapter, "OpenAI", create_client)
         live = adapter.build_adapter()
         turns = tuple((f"발화 {i}", f"답변 {i}") for i in range(5))
@@ -71,6 +72,7 @@ def test_openai_environment_switch_sends_one_structured_request(monkeypatch):
 
     [request] = requests
     assert request["model"] == "configured-test-model"
+    assert request["reasoning"] == {"effort": "none"}
     assert request["store"] is False
     assert request["text"]["format"]["type"] == "json_schema"
     assert request["text"]["format"]["strict"] is True

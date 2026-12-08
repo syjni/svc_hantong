@@ -41,7 +41,19 @@ docker compose run --rm -e LLM_PROVIDER=rule app pytest -q
 
 직접 입력할 때는 `--demo`를 빼고 실행한다. `/종료`를 입력하거나 입력을 끝내면 통화가 종료된다. 동의 전 진행 중이던 접수는 `NEEDS_INFO`로 남는다.
 
-기본값은 `LLM_PROVIDER=rule`이다. 실제 OpenAI API를 사용하려면 저장소 루트의 `.env`에 `LLM_PROVIDER=openai`, 사용 가능한 `LLM_MODEL`, `LLM_API_KEY`를 설정한다. API에는 현재 발화·슬롯과 최근 최대 4턴이 전송되므로 이 단계의 시뮬레이터에는 가상 데이터만 입력한다.
+기본값은 `LLM_PROVIDER=rule`이다. 로컬 음성 시연의 서버 LLM은 OpenAI `gpt-6-luna`를 사용한다. 저장소 루트의 `.env`에 `LLM_API_KEY`를 넣고 `LLM_PROVIDER=openai`, `LLM_MODEL=gpt-6-luna`, `LLM_REASONING_EFFORT=none`을 설정한다. `docker compose up -d --wait app`으로 설정을 적용한다. API에는 현재 발화·슬롯과 최근 최대 4턴이 전송되므로 시뮬레이터에는 가상 데이터만 입력한다.
+
+## 음성 연결에 준비할 설정
+
+| 설정 | 용도 |
+| --- | --- |
+| `LLM_API_KEY` | OpenAI 프로젝트 API 키. Luna 요청에 사용한다. |
+| `DEEPGRAM_API_KEY` | 브라우저 마이크를 연결할 때 사용하는 Deepgram 프로젝트 키. Nova-3 한국어 음성 인식에 사용한다. |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | ElevenLabs를 TTS로 선택할 경우의 키와 음성 ID. 로컬 TTS를 선택하면 공급자 키 없이 합성한다. |
+| `PUBLIC_BASE_URL`, `TUNNEL_TOKEN` | 추후 Twilio 연결에 사용할 고정 HTTPS 주소와 Cloudflare Tunnel 커넥터 토큰. 토큰은 커넥터에만 제공한다. |
+| `PHONE_ACCOUNT_SID`, `PHONE_AUTH_TOKEN`, `PHONE_NUMBER` | 추후 Twilio 계정 식별자, 인증 토큰, 발신번호. |
+
+`LLM_*` 외의 음성 서비스 설정은 연동 단계에서 읽도록 연결한다. 키와 토큰은 서버의 `.env`에 보관한다.
 
 ## 위험 인계와 개인정보 거절
 
