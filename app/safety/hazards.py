@@ -26,6 +26,7 @@ NEGATION = re.compile(
     r"(?:지|진|지는|지도)않|없|아니(?:에요|예요|야|고|라는|라고)|못(?:느껴|봤|보))"
 )
 UNCERTAIN_NEGATION = re.compile(r"(?:않|안|없|아니).{0,16}(?:않|안|없|아니)|는지|모르")
+LEADING_REJECTION = re.compile(r"^\s*(?:아니요|아뇨|아니)(?=\s|,|$)[\s,]*")
 SILENT_WATER_NEGATION = (
     "안닿", "닿지않", "닿지는않", "없", "안들어", "들어가지않",
     "안떨어", "떨어지지않", "안흘러", "흘러가지않", "새지않", "접촉하지않",
@@ -99,6 +100,11 @@ def _mentions_water(clause: str, rule: HazardRule) -> bool:
     )
 
 
+def _polarity_text(clause: str) -> str:
+    # Strip the opening interjection before removing the word boundaries.
+    return compact(LEADING_REJECTION.sub("", normalize("NFKC", clause), count=1))
+
+
 def _syllable_jamo(character: str) -> str:
     return normalize("NFD", character).ljust(3)
 
@@ -117,7 +123,7 @@ def _similar_spans(text: str, phrase: str):
 
 
 def _matches(clause: str, water_context: bool, *, direct_denial: bool = False) -> list[RiskDecision]:
-    text = compact(normalize("NFKC", clause))
+    text = _polarity_text(clause)
     hits: list[tuple[int, int, HazardRule, bool]] = []
     for rule in hazard_rules():
         if rule.require_any:
@@ -209,7 +215,7 @@ def _inspect_risk(raw: str, *, water_context: bool, cleared: str | None) -> Risk
     for clause in filter(str.strip, CLAUSE_BREAK.split(normalized)):
         carry_water = nearby_leak or (nearby_water and bool(WATER_CONTACT.search(clause)))
         candidates.extend(_matches(clause, water_context or carry_water))
-        text = compact(clause)
+        text = _polarity_text(clause)
         nearby_water = _mentions_water(clause, water_rule)
         nearby_leak = nearby_water and bool(
             WATER_FLOW.search(text) and (not WATER_FLOW_DENIAL.search(text) or UNCERTAIN_NEGATION.search(text))

@@ -142,6 +142,7 @@ def test_browser_channel_runs_intake_and_stores_playback_latency(monkeypatch, st
                         assert socket.receive_json()["type"] == "heard"
                     reply = socket.receive_json()
                     assert reply["type"] == "reply"
+                    assert reply["residentText"] == ((*DEMO_UTTERANCES, "없습니다.")[index - 1] if index else None)
                     assert reply["llmCalled"] is (False if index else None)
                     segments = []
                     while (packet := socket.receive_json())["type"] == "chunk":
@@ -183,12 +184,13 @@ def test_browser_streams_cached_wait_while_luna_is_still_running(monkeypatch):
     audio = wav_bytes()
     wait_audio = wav_bytes(sample=b"\x00\x01")
     release_model = Event()
+    speech = iter(("문제가 있는 것 같아요.", "계좌번호는 111-222-333333이에요."))
 
     class TestSTT:
         name = "test-stt"
 
         def transcribe(self, _):
-            return "문제가 있는 것 같아요."
+            return next(speech)
 
     class TestTTS:
         def synthesize(self, sentence):
@@ -234,6 +236,14 @@ def test_browser_streams_cached_wait_while_luna_is_still_running(monkeypatch):
                 assert socket.receive_bytes() == audio
                 assert socket.receive_json()["type"] == "done"
                 socket.send_json({"type": "played", "id": reply["id"]})
+                socket.send_bytes(audio)
+                assert socket.receive_json()["type"] == "heard"
+                masked = socket.receive_json()
+                assert masked["type"] == "reply"
+                assert "[숫자 가림]" in masked["residentText"] and "111-222-333333" not in masked["residentText"]
+                while socket.receive_json()["type"] == "chunk":
+                    socket.receive_bytes()
+                socket.send_json({"type": "played", "id": masked["id"]})
         transaction.rollback()
 
 

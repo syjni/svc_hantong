@@ -130,6 +130,21 @@ def test_electrical_denial_applies_to_both_items_in_the_question():
     assert inspect_risk("콘센트에 물이 안 들어갔어요.").action == RiskAction.NO_CONTACT
 
 
+@pytest.mark.parametrize(("spoken", "action"), [
+    ("아니 전등은 없어", RiskAction.NO_CONTACT),
+    ("아니요 콘센트는 없어요", RiskAction.NO_CONTACT),
+    ("아니, 전등은 없어요", RiskAction.NO_CONTACT),
+    ("아니 콘센트에는 물이 안 닿아요", RiskAction.NO_CONTACT),
+    ("아니 전등에 물이 닿아요", RiskAction.HANDOFF),
+    ("아니 콘센트에는 물이 안 닿는 건 아니에요", RiskAction.HANDOFF),
+    ("아니 전등이 없는 건 아니에요", RiskAction.HANDOFF),
+    ("아니 전등은 없어도 스위치에 물이 떨어져요", RiskAction.HANDOFF),
+])
+def test_opening_interjection_does_not_count_as_a_second_negation(spoken, action):
+    result = inspect_risk(spoken, water_context=True)
+    assert (result.rule.id, result.action) == ("water_electric", action)
+
+
 def test_an_ambiguous_denial_is_not_silently_cleared():
     assert inspect_risk("콘센트에는 물이 안 닿는 건 아니에요.").action == RiskAction.HANDOFF
     gate = HazardGate()

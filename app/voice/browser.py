@@ -63,6 +63,7 @@ class BrowserChannel:
         self.readback_worker = ThreadPoolExecutor(max_workers=1)
         self.prepared_opening: tuple[str, Future[bytes]] | None = None
         self.readback_turn = False
+        self.resident_text: str | None = None
 
     async def start(self) -> None:
         if isinstance(self.stt, Deepgram):
@@ -85,7 +86,8 @@ class BrowserChannel:
         if prepared is not None:
             prepared[1].cancel()
 
-    def prepare_readback(self, decision: InputDecision) -> None:
+    def prepare_reply(self, decision: InputDecision) -> None:
+        self.resident_text = decision.text if decision.text != "/종료" else None
         if decision.repeat:
             return
         self.readback_turn = decision.turn.is_readback
@@ -255,9 +257,11 @@ class BrowserChannel:
     def _audio(self, text: str, *, dialog_ms: int | None, slow: bool = False) -> None:
         self.reply_id += 1
         sent_wait, self.sent_luna_wait = self.sent_luna_wait, False
+        resident_text, self.resident_text = self.resident_text, None
         parts = [(sentence, None if slow else self.cached.get(sentence)) for sentence in sentences(text)]
         self._send_json({
             "type": "reply", "id": self.reply_id, "text": text, "closed": self.runtime.closed,
+            "residentText": resident_text,
             "dialogMs": dialog_ms,
             "keypad": self.runtime.can_receive_dtmf,
             "llmCalled": self.runtime.dialog.llm_called if dialog_ms is not None else None,
@@ -356,7 +360,7 @@ def _run_browser(socket: WebSocket) -> None:
     runtime.dialog.on_llm_start = channel.play_luna_wait
     try:
         from_thread.run(channel.start)
-        run_call(channel, runtime, on_decision=channel.prepare_readback)
+        run_call(channel, runtime, on_decision=channel.prepare_reply)
     finally:
         from_thread.run(channel.close)
 

@@ -109,7 +109,10 @@
         <summary>통화 기록</summary>
         <ol>
           {% for turn in turns %}
-            <li><strong>{{ "입주민" if turn.speaker == "resident" else "한통" }}</strong><span>{{ turn.text }}</span></li>
+            <li class="transcript-bubble" data-speaker="{{ turn.speaker }}">
+              <strong>{{ "입주민" if turn.speaker == "resident" else "한통" }}</strong>
+              <p>{{ turn.text }}</p>
+            </li>
           {% endfor %}
         </ol>
       </details>

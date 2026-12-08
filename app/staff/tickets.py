@@ -1,9 +1,9 @@
 import re
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST
@@ -38,6 +38,12 @@ def list_tickets(request: Request, db: StaffDB, status: str = ""):
     if status:
         query = query.where(Ticket.status == status)
     now = datetime.now(KST)
+    today = datetime.combine(now.date(), time.min, KST)
+    urgent_count, needs_info_count, today_count = db.execute(select(
+        func.count().filter(Ticket.urgent.is_(True)),
+        func.count().filter(Ticket.status == "NEEDS_INFO"),
+        func.count().filter(Ticket.received_at >= today, Ticket.received_at < today + timedelta(days=1)),
+    ).select_from(Ticket)).one()
     rows = [
         (ticket, home, urgent_labels(ticket.received_at, now, result) if ticket.urgent
          else deadline_label(ticket.due_date, now.date()))
@@ -45,7 +51,7 @@ def list_tickets(request: Request, db: StaffDB, status: str = ""):
     ]
     return render(
         request, "tickets.html", section="tickets", csrf=csrf_token(request), rows=rows,
-        selected_status=status, urgent_count=sum(ticket.urgent for ticket, _, _ in rows),
+        selected_status=status, urgent_count=urgent_count, needs_info_count=needs_info_count, today_count=today_count,
     )
 
 

@@ -8,23 +8,38 @@
   <script type="module" src="/call/static/call.js"></script>
 </head>
 <body>
-  <main>
-    <h1>한통 전화</h1>
-    <p id="status" role="status">101동 1203호 가상 통화</p>
-    <div class="controls">
-      <button id="start">전화 걸기</button>
-      <button id="end" disabled>끊기</button>
-    </div>
-    <p id="caption" aria-live="polite">전화가 연결되면 한통이 먼저 인사해요.</p>
-    <fieldset id="keypad" hidden>
-      <legend>접수 내용 확인</legend>
+  <main class="phone">
+    <header class="call-heading">
+      <div class="contact-avatar" aria-hidden="true">한</div>
+      <h1>한통</h1>
+      <div class="call-state">
+        <span id="call-time" role="timer" aria-label="통화 시간">00:00</span>
+        <p id="status" role="status">101동 1203호 가상 통화</p>
+      </div>
+    </header>
+
+    <section class="conversation" aria-labelledby="conversation-title">
+      <h2 id="conversation-title">대화 자막</h2>
+      <div id="caption" role="log" aria-label="통화 대화" tabindex="0">
+        <p class="caption-empty">전화가 연결되면 대화가 여기에 표시돼요.</p>
+      </div>
+    </section>
+
+    <fieldset id="keypad">
+      <legend class="sr-only">접수 내용 확인</legend>
       <div class="keys">
         <button type="button" data-digit="1" disabled><strong>1</strong> 맞아요</button>
         <button type="button" data-digit="2" disabled><strong>2</strong> 고칠게요</button>
       </div>
     </fieldset>
+
+    <div class="controls">
+      <button id="start" type="button">전화 걸기</button>
+      <button id="end" type="button" disabled>끊기</button>
+    </div>
     <details id="metrics">
-      <summary>턴별 응답 지연</summary>
+      <summary>개발자 보기</summary>
+      <h2>턴별 응답 지연</h2>
       <p id="engine"></p>
       <ol id="timings"></ol>
     </details>

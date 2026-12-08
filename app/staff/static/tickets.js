@@ -1,0 +1,53 @@
+const rows = document.querySelector('#ticket-rows');
+const summary = document.querySelector('#ticket-summary');
+const visibleCount = document.querySelector('#visible-ticket-count');
+const updates = document.querySelector('#ticket-updates');
+const activeBadges = new Set();
+let lastSnapshot = rows.innerHTML;
+let loading = false;
+
+function setHighlight(id, highlighted) {
+  const row = rows.querySelector(`[data-ticket-id="${CSS.escape(id)}"]`);
+  if (!row) return;
+  row.classList.toggle('is-new', highlighted);
+  row.querySelector('.new-ticket-badge').hidden = !highlighted;
+}
+
+async function refreshTickets() {
+  if (loading || document.hidden) return;
+  loading = true;
+  try {
+    const response = await fetch(location.href, {cache: 'no-store'});
+    if (!response.ok || response.redirected) return;
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const next = page.querySelector('#ticket-rows');
+    if (!next) return;
+    summary.innerHTML = page.querySelector('#ticket-summary').innerHTML;
+    visibleCount.textContent = page.querySelector('#visible-ticket-count').textContent;
+    if (next.innerHTML === lastSnapshot) return;
+
+    const priorIds = new Set([...rows.rows].map(row => row.dataset.ticketId));
+    const focused = rows.contains(document.activeElement)
+      ? document.activeElement.closest('[data-ticket-id]')?.dataset.ticketId : null;
+    const added = [...next.rows].map(row => row.dataset.ticketId).filter(id => id && !priorIds.has(id));
+    lastSnapshot = next.innerHTML;
+    rows.replaceChildren(...next.childNodes);
+    if (focused) rows.querySelector(`[data-ticket-id="${CSS.escape(focused)}"] a`)?.focus({preventScroll: true});
+    for (const id of added) {
+      activeBadges.add(id);
+      setTimeout(() => {
+        activeBadges.delete(id);
+        setHighlight(id, false);
+      }, 4800);
+    }
+    for (const id of activeBadges) setHighlight(id, true);
+    if (added.length) updates.textContent = `새 접수 ${added.length}건이 들어왔어요.`;
+  } catch {
+    // Leave the latest list visible and retry on the next poll.
+  } finally {
+    loading = false;
+  }
+}
+
+setInterval(refreshTickets, 3000);
+document.addEventListener('visibilitychange', refreshTickets);

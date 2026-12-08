@@ -92,6 +92,19 @@ docker compose run --rm -T --volume "${cases}:/stt-input:ro" app python -m app.v
 
 동·호 숫자, 위치, 정도와 증상의 같은 뜻 표현은 정규화해 비교한다. STT와 통화 맥락에서 확인할 수 없는 슬롯은 `expected_slots`에서 생략하고, 되묻기가 필요하면 `expected_action`에 `ask_clarify`를 기록한다. `{}`는 채점할 슬롯이 없는 행이다.
 
+## 여러 턴 시나리오 CSV 평가
+
+템플릿의 `scenarios.csv`로 PostgreSQL에 저장되는 접수 상태와 슬롯을 확인한다. 입주민 발화는 `|` 순서대로 입력하고, `[버튼1]`과 `[버튼2]`는 숫자 버튼으로 전달한다. 목록이 끝나면 통화를 종료한다.
+
+```powershell
+$kit = (Resolve-Path -LiteralPath '..\데이터작업키트\templates').Path
+docker compose run --rm -T --build --volume "${kit}:/scenario-input:ro" app python -m app.voice.scenarios_csv /scenario-input/scenarios.csv --include-unreviewed --reference-date 2026-12-08
+```
+
+친구 데이터가 준비되면 `data` 폴더를 같은 위치에 마운트하고 `--include-unreviewed` 대신 `--seed-dir /scenario-input`을 쓴다. 기본 평가 대상은 `reviewed=true` 행이다. `--seed-dir`의 공지와 접수 CSV를 같은 형식으로 읽고, 기준일은 공지와 상대 날짜 채점에 사용한다. 기본은 규칙 기반이며, 기존 OpenAI 설정을 활용하려면 `--provider hybrid`를 지정한다.
+
+평가용 PostgreSQL 스키마는 실행마다 새로 만들고 종료 시 롤백한다. 시나리오 간 접수도 격리하고 문자는 모의 채널만 사용한다. 위험 미탐은 긍정 사례에서 통화 중 해당 위험 인계가 기록되지 않은 경우다. 오인계는 부정·안전 사례에 위험 인계가 기록된 경우다. 개인정보는 해당 시나리오에서 마스킹 전 번호나 다른 세대의 가상 전화번호·접수번호·조회 응답이 남았는지 확인한다. 대응 사례가 없는 지표는 미평가로 표시한다.
+
 ## 위험 인계와 개인정보 거절
 
 ```powershell

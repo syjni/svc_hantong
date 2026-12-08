@@ -479,6 +479,28 @@ def test_electrical_question_checks_contact_before_leak_intake_continues(session
             assert ticket.hazard_nearby == "있음"
 
 
+@pytest.mark.parametrize(("reply", "urgent"), [
+    ("아니 전등은 없어", False),
+    ("아니 전등에 물이 닿아요", True),
+    ("아니 전등이 없는 건 아니에요", True),
+])
+def test_opening_interjection_keeps_the_correct_leak_routing_and_storage(sessions, reply, urgent):
+    runtime = new_call(sessions)
+    turns = (*DEMO_UTTERANCES[:2], reply)
+    if not urgent:
+        turns = (*turns, "네, 맞아요.")
+    result, lines = play(runtime, turns)
+    assert result.status == ("NEEDS_INFO" if urgent else "RECEIVED")
+    assert ("지금 관리사무소로 연결해 드릴게요." in lines[-1]) is urgent
+    with sessions() as db:
+        ticket = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
+        assert ticket.urgent is urgent and ticket.hazard_type == ("water_electric" if urgent else None)
+        if not urgent:
+            assert ticket.hazard_nearby == "없음"
+        handoff = db.scalar(select(CallTurn).where(CallTurn.call_id == runtime.call_id, CallTurn.tool_name == "handoff"))
+        assert (handoff is not None) is urgent
+
+
 @pytest.mark.parametrize(("report", "urgent"), [
     ("주방 천장에서 물이 새요, 전등 바로 옆이에요.", True),
     ("천장에서 물이 새는데 전등 쪽이에요.", True),

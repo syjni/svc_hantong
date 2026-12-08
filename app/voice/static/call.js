@@ -2,15 +2,42 @@ const startButton = document.querySelector('#start');
 const endButton = document.querySelector('#end');
 const status = document.querySelector('#status');
 const caption = document.querySelector('#caption');
+const clock = document.querySelector('#call-time');
 const timings = document.querySelector('#timings');
 const keypad = document.querySelector('#keypad');
 const keys = keypad.querySelectorAll('[data-digit]');
 const RATE = 16000;
 let active;
 
-function showKeypad(visible = false, enabled = false) {
-  keypad.hidden = !visible;
+function enableKeypad(enabled = false) {
   keys.forEach(key => { key.disabled = !enabled; });
+}
+
+function showCaption(speaker, text) {
+  if (!text) return;
+  caption.querySelector('.caption-empty')?.remove();
+  const bubble = document.createElement('article');
+  bubble.className = 'speech-bubble';
+  bubble.dataset.speaker = speaker;
+  const name = document.createElement('strong');
+  name.textContent = speaker === 'resident' ? '입주민' : '한통';
+  const line = document.createElement('p');
+  line.textContent = text;
+  bubble.append(name, line);
+  caption.append(bubble);
+  const viewport = caption.getBoundingClientRect();
+  const message = bubble.getBoundingClientRect();
+  if (message.height > caption.clientHeight - 12) {
+    caption.scrollTop += message.top - viewport.top - 6;
+  } else {
+    caption.scrollTop += Math.max(0, message.bottom - viewport.bottom + 6);
+  }
+}
+
+function updateClock(call) {
+  const seconds = Math.floor((performance.now() - call.connectedAt) / 1000);
+  const minutes = String(Math.floor(seconds / 60)).padStart(2, '0');
+  clock.textContent = `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 function pcmChunk(samples) {
@@ -108,7 +135,10 @@ async function queueAudio(call, reply, chunk, audio) {
   reply.nextTime = start + decoded.duration;
   reply.firstSound ??= firstSound;
   if (!chunk.filler) reply.contentSound ??= start + audibleOffset(decoded, chunk.contentOffset ?? 0);
-  if (!chunk.filler) caption.textContent = reply.text;
+  if (!chunk.filler && !reply.captioned) {
+    showCaption('hantong', reply.text);
+    reply.captioned = true;
+  }
   status.textContent = chunk.filler ? (chunk.fillerText ?? '확인할게요.') : '한통이 말하고 있어요.';
   reply.ended = new Promise(resolve => { source.onended = resolve; });
   source.start(start);
@@ -139,7 +169,7 @@ async function finishReply(call, reply, done) {
   call.sttMs = null;
   if (!reply.closed) {
     call.listening = true;
-    showKeypad(reply.keypad, reply.keypad);
+    enableKeypad(reply.keypad);
     status.textContent = '듣고 있어요. 말씀해 주세요.';
   }
 }
@@ -147,12 +177,13 @@ async function finishReply(call, reply, done) {
 function cleanup(call, message) {
   if (active !== call) return;
   active = null;
+  clearInterval(call.timer);
   call.socket?.close();
   call.stream?.getTracks().forEach(track => track.stop());
   call.context?.close();
   startButton.disabled = false;
   endButton.disabled = true;
-  showKeypad();
+  enableKeypad();
   status.textContent = message;
 }
 
@@ -160,6 +191,8 @@ startButton.addEventListener('click', async () => {
   const call = {listening: false, preRoll: [], frames: null, lastVoice: null, speechEnd: null, sttMs: null};
   active = call;
   startButton.disabled = true;
+  clock.textContent = '00:00';
+  caption.replaceChildren();
   timings.replaceChildren();
   status.textContent = '마이크를 준비하고 있어요.';
   try {
@@ -188,6 +221,8 @@ startButton.addEventListener('click', async () => {
       if (message.type === 'ready') {
         call.streaming = message.streaming;
         call.endpointMs = message.endpointMs;
+        call.connectedAt = performance.now();
+        call.timer = setInterval(() => updateClock(call), 250);
         document.querySelector('#engine').textContent = `${message.stt} · 말 끝 기준 ${message.endpointMs}ms · 머뭇거림 ${message.hesitationMs}ms 추가`;
       }
       if (message.type === 'continueListening') {
@@ -198,7 +233,7 @@ startButton.addEventListener('click', async () => {
       }
       if (message.type === 'heard') {
         call.listening = false;
-        showKeypad();
+        enableKeypad();
         const end = call.lastVoice === null ? null : outputTime(call.context, call.lastVoice / RATE);
         call.speechEnd = end;
         call.sttMs = end === null ? null : Math.max(0, Math.round(performance.now() - end));
@@ -206,7 +241,8 @@ startButton.addEventListener('click', async () => {
       }
       if (message.type === 'waiting' || message.type === 'reply') {
         call.listening = false;
-        showKeypad(message.keypad);
+        enableKeypad();
+        if (message.type === 'reply') showCaption('resident', message.residentText);
         if (call.reply?.id === message.id) Object.assign(call.reply, message);
         else call.reply = {...message, queue: Promise.resolve()};
       }
@@ -226,7 +262,7 @@ keys.forEach(key => key.addEventListener('click', () => {
   const call = active;
   if (key.disabled || !call?.listening || call.socket.readyState !== WebSocket.OPEN) return;
   call.listening = false;
-  showKeypad();
+  enableKeypad();
   call.socket.send(JSON.stringify({type: 'dtmf', digit: key.dataset.digit}));
 }));
 
