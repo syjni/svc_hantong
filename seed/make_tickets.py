@@ -1,5 +1,6 @@
 from datetime import date
 
+from sqlalchemy import and_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -15,7 +16,7 @@ OPTIONAL_TEXT_FIELDS = (
 
 
 def make_tickets(
-    session: Session, households: dict[tuple[str, str], int], rows: list[CSVRow]
+    session: Session, households: dict[tuple[str, str], int], rows: list[CSVRow], *, restore: bool = False,
 ) -> int:
     values = []
     for row in rows:
@@ -53,8 +54,13 @@ def make_tickets(
     if not values:
         return 0
 
-    statement = (
-        insert(Ticket).values(values).on_conflict_do_nothing(index_elements=[Ticket.ticket_no])
-        .returning(Ticket.id)
-    )
-    return len(session.scalars(statement).all())
+    statement = insert(Ticket).values(values)
+    if restore:
+        statement = statement.on_conflict_do_update(
+            index_elements=[Ticket.ticket_no],
+            set_={key: statement.excluded[key] for key in values[0] if key != "ticket_no"},
+            where=and_(Ticket.call_id.is_(None), Ticket.household_id == statement.excluded.household_id),
+        )
+    else:
+        statement = statement.on_conflict_do_nothing(index_elements=[Ticket.ticket_no])
+    return len(session.scalars(statement.returning(Ticket.id)).all())

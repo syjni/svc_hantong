@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, date, datetime, time
 from typing import Annotated
 
@@ -9,7 +10,7 @@ from app.actions.deadline import KST
 from app.db.models import Call, CallTurn, Household, Ticket
 from app.db.session import get_engine
 from app.staff.auth import csrf_token, redirect, require_csrf, require_staff
-from app.staff.presentation import STATUSES, deadline_label, local_time, render
+from app.staff.presentation import STATUSES, deadline_label, local_time, render, urgent_labels
 
 router = APIRouter(prefix="/staff", dependencies=[Depends(require_staff)])
 
@@ -28,14 +29,19 @@ def list_tickets(request: Request, db: StaffDB, status: str = ""):
         raise HTTPException(422, "지원하는 접수 상태를 선택해 주세요.")
     status_order = case({key: index for index, key in enumerate(STATUSES)}, value=Ticket.status, else_=len(STATUSES))
     query = (
-        select(Ticket, Household)
+        select(Ticket, Household, Call.transfer_result)
         .outerjoin(Household, Ticket.household_id == Household.id)
+        .outerjoin(Call, Ticket.call_id == Call.id)
         .order_by(Ticket.urgent.desc(), status_order, Ticket.due_date, Ticket.received_at, Ticket.id)
     )
     if status:
         query = query.where(Ticket.status == status)
-    today = datetime.now(KST).date()
-    rows = [(ticket, home, deadline_label(ticket.due_date, today)) for ticket, home in db.execute(query)]
+    now = datetime.now(KST)
+    rows = [
+        (ticket, home, urgent_labels(ticket.received_at, now, result) if ticket.urgent
+         else deadline_label(ticket.due_date, now.date()))
+        for ticket, home, result in db.execute(query)
+    ]
     return render(
         request, "tickets.html", section="tickets", csrf=csrf_token(request), rows=rows,
         selected_status=status, urgent_count=sum(ticket.urgent for ticket, _, _ in rows),
@@ -55,6 +61,9 @@ def _detail(
 ):
     home = db.get(Household, ticket.household_id) if ticket.household_id is not None else None
     call = db.get(Call, ticket.call_id) if ticket.call_id is not None else None
+    contact = next((number for number in (home.mobile_phone, home.home_phone)
+                    if number and re.fullmatch(r"010-0000-[0-9]{4}", number)), None) if home else None
+    urgency = urgent_labels(ticket.received_at, datetime.now(KST), call.transfer_result if call else None)
     turns = []
     if call is not None:
         turns = db.scalars(
@@ -66,7 +75,8 @@ def _detail(
         ).all()
     return render(
         request, "ticket.html", section="tickets", csrf=csrf_token(request), ticket=ticket,
-        home=home, call=call, turns=turns, saved=saved, error=error, status=422 if error else 200,
+        home=home, call=call, turns=turns, contact=contact, urgency=urgency,
+        saved=saved, error=error, status=422 if error else 200,
         visit_date=local_time(ticket.visit_at, "%Y-%m-%d") if visit_date is None else visit_date,
         visit_time=local_time(ticket.visit_at, "%H:%M") if visit_time is None else visit_time,
     )

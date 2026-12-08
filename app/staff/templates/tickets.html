@@ -31,12 +31,12 @@
           <th scope="col">세대</th>
           <th scope="col">하자 유형</th>
           <th scope="col">접수일</th>
-          <th scope="col">참고용 기한</th>
+          <th scope="col">기한·인계</th>
           <th scope="col">방문 일정</th>
         </tr>
       </thead>
       <tbody>
-        {% for ticket, home, deadline in rows %}
+        {% for ticket, home, timing in rows %}
           <tr class="{% if ticket.urgent %}urgent-row{% endif %}">
             <td>
               <div class="badges">
@@ -52,8 +52,13 @@
             </td>
             <td class="date-cell">{{ ticket.received_at|local_time("%m.%d") or "미확인" }}</td>
             <td>
-              <span class="deadline {{ deadline[1] }}">{{ deadline[0] }}</span>
-              <span class="cell-note">{{ ticket.due_date.strftime("%m.%d") }}</span>
+              {% if ticket.urgent %}
+                <strong class="urgent-ink">{{ timing[0] }}</strong>
+                <span class="cell-note">{{ timing[1] }}</span>
+              {% else %}
+                <span class="deadline {{ timing[1] }}">{{ timing[0] }}</span>
+                <span class="cell-note">{{ ticket.due_date.strftime("%m.%d") }}</span>
+              {% endif %}
             </td>
             <td class="date-cell">{{ ticket.visit_at|local_time("%m.%d %H:%M") or "미정" }}</td>
           </tr>

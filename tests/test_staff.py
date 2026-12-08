@@ -1,7 +1,7 @@
 import asyncio
 import os
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 
 import httpx
@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.actions.deadline import KST
-from app.db.models import Complex, Household, Notice, Ticket
+from app.db.models import Call, Complex, Household, Notice, Ticket
 from app.db.session import get_engine
 from app.main import app
 from app.staff.tickets import staff_db
@@ -94,6 +94,32 @@ def test_urgent_rows_precede_needs_info_and_received(sessions):
             assert ">긴급<" in page.text
             filtered = await http.get("/staff/tickets", params={"status": "RECEIVED"})
             assert codes[2] in filtered.text and codes[0] not in filtered.text
+    asyncio.run(scenario())
+
+
+def test_urgent_ticket_shows_elapsed_time_and_connection_result(sessions):
+    with sessions.begin() as db:
+        home = Household(building="101", unit="1203", mobile_phone="010-0000-1203")
+        pending = Call(transfer_target="office")
+        connected = Call(transfer_target="office", transfer_result="completed")
+        db.add_all([home, pending, connected])
+        db.flush()
+        started = datetime.now(KST) - timedelta(minutes=7, seconds=15)
+        first = make_ticket(db, "NEEDS_INFO", urgent=True, hazard_type="gas_leak", call_id=pending.id, household_id=home.id, received_at=started)
+        second = make_ticket(db, "NEEDS_INFO", urgent=True, hazard_type="electric", call_id=connected.id, received_at=started)
+        first_id, second_id = first.id, second.id
+
+    async def scenario():
+        async with client() as http:
+            await signin(http)
+            listing = await http.get("/staff/tickets")
+            assert "접수 후 7분" in listing.text
+            assert "연결 요청됨" in listing.text and "연결됨" in listing.text
+            detail = await http.get(f"/staff/tickets/{first_id}")
+            assert "긴급 · 가스" in detail.text and "연결 요청됨" in detail.text and "참고용 기한" not in detail.text
+            assert 'href="tel:010-0000-1203">전화하기' in detail.text
+            detail = await http.get(f"/staff/tickets/{second_id}")
+            assert "긴급 · 전기" in detail.text and "연결됨" in detail.text
     asyncio.run(scenario())
 
 

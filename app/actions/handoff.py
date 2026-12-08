@@ -11,6 +11,8 @@ REASONS = {
     "user_request": "상담원 연결 요청",
     "retry_exceeded": "반복 질문 후에도 정보 또는 동의 미확인",
     "privacy_request": "개인정보 안내 후 관리사무소 확인 요청",
+    "notice_lookup": "공지 조회 후 관리사무소 연결 요청",
+    "status_lookup": "접수 진행 조회 후 연결 요청",
 }
 LABELS = {
     "location": "위치",
@@ -28,7 +30,7 @@ class HandoffEvent:
     id: int
     call_id: int
     provider_call_id: str | None
-    ticket_no: str
+    ticket_no: str | None
     target: str
     reason: str
     hazard_type: str | None
@@ -59,7 +61,7 @@ def record_handoff(
 
 
 def queue_handoff(
-    db: Session, call: Call, seq: int, *, ticket_no: str, target: str, reason: str,
+    db: Session, call: Call, seq: int, *, ticket_no: str | None, target: str, reason: str,
     hazard_type: str | None, active_call: bool,
 ) -> HandoffEvent | None:
     payload = {

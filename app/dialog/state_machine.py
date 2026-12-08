@@ -5,6 +5,7 @@ from typing import cast
 
 from pydantic import ValidationError
 
+from app.actions.lookups import LookupKind, TransferTarget, lookup_kind
 from app.dialog.slots import Slots
 from app.dialog.templates import readback
 from app.llm.contracts import (
@@ -46,6 +47,8 @@ class SaveRequest:
 class Turn:
     text: str = ""
     save: SaveRequest | None = None
+    lookup: LookupKind | None = None
+    lookup_handoff: tuple[LookupKind, TransferTarget] | None = None
 
 
 class Dialog:
@@ -73,6 +76,9 @@ class Dialog:
         if self.state in (DialogState.AS_SAVED, DialogState.HANDOFF):
             return Turn("이번 요청은 처리가 끝났어요.")
 
+        if self.state == DialogState.INTENT and (kind := lookup_kind(answer)):
+            return Turn(lookup=kind)
+
         if self.state == DialogState.AS_CONFIRM:
             if answer in CONFIRMED:
                 return self._confirm()
@@ -94,6 +100,8 @@ class Dialog:
                 return self.finish()
             if intent.intent == "agent":
                 return self.handoff("user_request")
+            if intent.intent in ("status", "notice"):
+                return Turn(lookup=intent.intent)
             if intent.intent != "as_report":
                 return Turn("집 안에서 불편한 곳이 있으면 말씀해 주세요.")
             self.slots = self.slots.merge(intent.slots)

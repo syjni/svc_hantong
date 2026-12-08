@@ -165,6 +165,9 @@ td .badges { min-width: 100px; }
 .data-grid > .full { grid-column: 1 / -1; }
 dt { color: var(--muted); }
 dd { margin: 1px 0 0; font-weight: 650; }
+.contact-line { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.urgent-alert h2 { font-size: 34px; }
+.urgent-alert p { margin-top: 4px; }
 .feedback { padding: 12px 15px; margin: 0 0 17px; border-radius: 9px; }
 .feedback.success { background: var(--green-bg); color: var(--green); border-left: 5px solid var(--green); }
 .feedback.error, .urgent-alert { background: var(--red-bg); color: var(--red); border-left: 5px solid var(--red); }

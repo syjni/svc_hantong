@@ -1,12 +1,13 @@
 import os
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.db.models import Call, CallTurn, Complex, Household, Ticket
+from app.db.models import Call, CallTurn, Complex, Household, Notice, SMSLog, Ticket
 from app.db.session import get_engine
 from app.dialog.state_machine import Dialog
 from app.llm.contracts import DialogState
@@ -14,6 +15,10 @@ from app.llm.rules import RuleAdapter
 from app.voice.channels import TextChannel
 from app.voice.runtime import CallRuntime, run_call
 from app.voice.text_simulator import DEMO_UTTERANCES
+from seed.csv_data import load_kit
+from seed.make_tickets import make_tickets
+from seed.reset_tickets import delete_simulated_calls
+
 
 pytestmark = pytest.mark.skipif(
     "DATABASE_URL" not in os.environ, reason="requires PostgreSQL and the initial migration",
@@ -54,6 +59,96 @@ def play(runtime, inputs):
     turns = iter(inputs)
     result = run_call(TextChannel(lambda: next(turns, None), lines.append), runtime)
     return result, lines
+
+
+def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions, monkeypatch):
+    monkeypatch.setenv("NOTICE_STALE_HOURS", "24")
+    adapter = CountingAdapter()
+    with sessions.begin() as db:
+        complex_ = Complex(name="재전화 검증 단지", office_phone="010-0000-0000")
+        db.add(complex_)
+        db.flush()
+        home = Household(complex_id=complex_.id, building="101", unit="1203", mobile_phone="010-0000-0000")
+        db.add(home)
+        db.flush()
+        ticket = Ticket(
+            household_id=home.id, ticket_no=f"TEST-{uuid4()}", status="SCHEDULED", location="주방", defect_type="누수",
+            due_date=date(2026, 12, 23), visit_at=datetime(2026, 12, 12, 5, tzinfo=UTC),
+        )
+        notice = Notice(complex_id=complex_.id, building="101", topic="승강기", title="점검", body="수정 전 공지", updated_at=NOW)
+        other_notice = Notice(complex_id=complex_.id, building="102", topic="소독", title="다른 동 공지", body="다른 동 소독", updated_at=NOW)
+        db.add_all([ticket, notice, other_notice])
+        db.flush()
+        notice_id = notice.id
+
+    runtime = CallRuntime(sessions, Dialog(adapter), f"test-{uuid4()}", from_number="+82 10-0000-0000", now=lambda: NOW)
+    runtime.start()
+    runtime.preload()
+    assert runtime.receive("주방 누수 건 기사님은 언제 오세요?") == "주방 누수 건은 12월 12일 오후 2시에 방문 예정이에요."
+    assert "다른 댁 정보" in runtime.receive("101동 1303호 기사님은 언제 오세요?")
+    with sessions.begin() as db:
+        db.get(Notice, notice_id).body = "방금 수정한 점검 공지입니다."
+    assert runtime.receive("최신 공지 알려 주세요.") == "방금 수정한 점검 공지입니다. 12월 8일 오후 1시에 올라온 공지예요."
+    with sessions.begin() as db:
+        db.get(Notice, notice_id).updated_at = NOW - timedelta(days=2)
+    assert runtime.receive("승강기 공지 있나요?") == (
+        "마지막 공지가 2일 전이라 지금과 다를 수 있어요. "
+        "방금 수정한 점검 공지입니다. 12월 6일 오후 1시에 올라온 공지예요. 관리사무소로 연결해 드릴까요?"
+    )
+    assert runtime.receive("소독 공지 있나요?") == "아직 올라온 공지가 없어요. 관리사무소로 연결해 드릴까요?"
+    assert runtime.receive("네.") == "지금 관리사무소로 연결해 드릴게요."
+    event = runtime.take_handoff()
+    assert event.target == "office" and event.reason == "notice_lookup" and event.ticket_no is None
+    runtime.finish()
+    assert runtime.saved is None and adapter.states == []
+
+    unregistered = CallRuntime(sessions, Dialog(adapter), f"test-{uuid4()}", from_number="010-0000-000", now=lambda: NOW)
+    unregistered.start()
+    assert "등록된 번호로 확인되지 않아" in unregistered.receive("기사님은 언제 오세요?")
+    unregistered.finish()
+    assert adapter.states == []
+
+
+def test_reset_removes_only_finished_simulations_and_restores_seed(sessions):
+    rows = load_kit(Path(__file__).parents[1] / "seed" / "data")["tickets"][:1]
+    with sessions.begin() as db:
+        complex_ = Complex(name="초기화 검증 단지", office_phone="010-0000-0000")
+        db.add(complex_)
+        db.flush()
+        home = Household(complex_id=complex_.id, building="101", unit="1203")
+        db.add(home)
+        db.flush()
+        addresses = {("101", "1203"): home.id}
+        # Use a distinct CSV key so the test leaves the running demo's seed untouched.
+        rows[0].values["ticket_no"] = f"RESET-{uuid4()}"
+        key = rows[0].values["ticket_no"]
+        assert make_tickets(db, addresses, rows) == 1
+        seed_ticket = db.scalar(select(Ticket).where(Ticket.ticket_no == key))
+        seed_ticket.status, seed_ticket.visit_at = "DONE", None
+
+        simulated = Call(provider_call_id=f"text-{uuid4()}", ended_at=NOW, household_id=home.id)
+        active = Call(provider_call_id=f"text-{uuid4()}", household_id=home.id)
+        regular = Call(provider_call_id=f"other-channel-{uuid4()}", ended_at=NOW, household_id=home.id)
+        db.add_all([simulated, active, regular])
+        db.flush()
+        tickets = [Ticket(call_id=call.id, ticket_no=f"RESET-{uuid4()}", due_date=NOW.date())
+                   for call in (simulated, active, regular)]
+        db.add_all(tickets)
+        db.flush()
+        log = SMSLog(ticket_id=tickets[0].id, kind="receipt")
+        turn = CallTurn(call_id=simulated.id, speaker="hantong", text="가상 통화")
+        db.add_all([log, turn])
+        db.flush()
+        removed_call_id, kept_ids = simulated.id, (active.id, regular.id)
+        removed_artifacts = (log.id, turn.id)
+
+        assert delete_simulated_calls(db, complex_.id) == (1, 1)
+        assert delete_simulated_calls(db, complex_.id) == (0, 0)
+        assert make_tickets(db, addresses, rows, restore=True) == 1
+        db.refresh(seed_ticket)
+        assert seed_ticket.status == "SCHEDULED" and seed_ticket.visit_at == datetime(2026, 12, 12, 5, tzinfo=UTC)
+        assert db.get(Call, removed_call_id) is None and all(db.get(Call, id_) is not None for id_ in kept_ids)
+        assert db.get(SMSLog, removed_artifacts[0]) is None and db.get(CallTurn, removed_artifacts[1]) is None
 
 
 def test_video_flow_answers_location_corrects_and_saves_only_after_agreement(sessions):

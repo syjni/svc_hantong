@@ -6,6 +6,7 @@ from unicodedata import normalize
 
 from pydantic import BaseModel
 
+from app.actions.lookups import STATUS_QUERY
 from app.safety.config import compact, load_rules
 
 MASK = "[숫자 가림]"
@@ -66,7 +67,8 @@ def inspect_privacy(raw: str, verified_home: tuple[str, str] | None = None) -> P
         safe = LABELED_NUMBER.sub(MASK, safe)
         safe = SPOKEN_DIGITS.sub(lambda match: MASK + (" " if match[0].endswith(" ") else ""), safe)
 
-    if _contains(searchable, rules.requests):
+    status_query = bool(STATUS_QUERY.search(text))
+    if status_query or _contains(searchable, rules.requests):
         addresses = tuple(ADDRESS.finditer(searchable))
         other_address = any(
             verified_home is not None
@@ -75,7 +77,7 @@ def inspect_privacy(raw: str, verified_home: tuple[str, str] | None = None) -> P
         )
         if _contains(searchable, rules.other_households) or other_address:
             return PrivacyDecision(safe, PrivacyAction.OTHER_HOUSEHOLD, rules.messages.other_household)
-        if verified_home is None and (addresses or _contains(searchable, rules.status_requests)):
+        if verified_home is None and (status_query or addresses or _contains(searchable, rules.status_requests)):
             return PrivacyDecision(safe, PrivacyAction.UNVERIFIED, rules.messages.unverified)
 
     if sensitive or safe != text:

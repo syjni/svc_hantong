@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from fastapi import Request
@@ -41,6 +41,14 @@ def deadline_label(due: date, today: date) -> tuple[str, str]:
     if days == 0:
         return "오늘", "near"
     return f"D-{days}", "near" if days <= 3 else "normal"
+
+
+def urgent_labels(received_at: datetime | None, now: datetime, transfer_result: str | None) -> tuple[str, str]:
+    elapsed = "접수 시각 미확인"
+    if received_at is not None:
+        minutes = max(0, (now - received_at) // timedelta(minutes=1))
+        elapsed = f"접수 후 {minutes}분"
+    return elapsed, "연결됨" if transfer_result == "completed" else "연결 요청됨"
 
 
 templates.env.filters["local_time"] = local_time

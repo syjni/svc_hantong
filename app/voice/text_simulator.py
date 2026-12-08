@@ -1,10 +1,8 @@
 import argparse
 from uuid import uuid4
 
-from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.db.models import Complex, Household
 from app.db.session import get_engine
 from app.dialog.state_machine import Dialog
 from app.llm.adapter import build_adapter
@@ -22,6 +20,13 @@ GUARD_DEMOS = {
     "hazard": ("부엌에서 가스 냄새가 나요.",),
     "privacy": ("옆집은 접수됐어요? 전화번호도 알려 주세요.",),
 }
+LOOKUP_DEMO = (
+    "주방 누수 건 기사님은 언제 오세요?",
+    "최신 공지 알려 주세요.",
+    "소독 공지 있나요?",
+    "아니요.",
+    "이만 끊을게요.",
+)
 
 
 def main() -> None:
@@ -29,6 +34,8 @@ def main() -> None:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--demo", action="store_true", help="고정 누수 접수 시나리오 실행")
     modes.add_argument("--guard-demo", choices=GUARD_DEMOS, help="위험 인계 또는 개인정보 거절 시나리오 실행")
+    modes.add_argument("--lookup-demo", action="store_true", help="진행 조회, 최신 공지, 공지 없음 시나리오 실행")
+    parser.add_argument("--from-number", default="010-0000-1203", help="시뮬레이션에 사용할 가상 발신번호")
     args = parser.parse_args()
     try:
         adapter = build_adapter()
@@ -36,12 +43,6 @@ def main() -> None:
         parser.error(str(exc))
 
     sessions = sessionmaker(bind=get_engine())
-    with sessions() as session:
-        household = session.scalar(
-            select(Household.id)
-            .join(Complex)
-            .where(Complex.kapt_code == "HANTONG-DEMO", Household.building == "101", Household.unit == "1203")
-        )
 
     def demo_input() -> str | None:
         line = next(script, None)
@@ -49,10 +50,15 @@ def main() -> None:
             print(f"입주민: {line}")
         return line
 
-    demo_lines = DEMO_UTTERANCES if args.demo else GUARD_DEMOS.get(args.guard_demo)
+    if args.demo:
+        demo_lines = DEMO_UTTERANCES
+    elif args.lookup_demo:
+        demo_lines = LOOKUP_DEMO
+    else:
+        demo_lines = GUARD_DEMOS.get(args.guard_demo)
     script = iter(demo_lines or ())
     channel = TextChannel(demo_input if demo_lines else lambda: input("입주민: "))
-    runtime = CallRuntime(sessions, Dialog(adapter), f"text-{uuid4()}", household)
+    runtime = CallRuntime(sessions, Dialog(adapter), f"text-{uuid4()}", from_number=args.from_number)
     saved = run_call(channel, runtime)
     if saved:
         print(f"[DB] {saved.status}")
