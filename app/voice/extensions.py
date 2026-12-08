@@ -11,7 +11,7 @@ from app.actions.extensions import DEVICE_LABELS, ExtensionSubmission, available
 from app.db.models import ExtensionRequest, Facility, Fee, Household
 from app.dialog.korean import spoken_won, with_particle
 from app.dialog.plate import parse_plate, spoken_plate
-from app.dialog.schedule import DAY, PERIOD, meeting_time, spoken_clock, spoken_date
+from app.dialog.schedule import DATE_LABEL, DAY, PERIOD, date_words, meeting_time, spoken_clock, spoken_date
 from app.dialog.state_machine import CONFIRMED, REJECTED
 from app.dialog.templates import BUTTON_CONFIRMATION, FURTHER_HELP
 from app.safety.config import compact
@@ -90,7 +90,7 @@ EXPLICIT_MONTH = re.compile(r"(?<!\d)(\d{1,2})\s*월")
 EXPLICIT_YEAR = re.compile(r"(?<!\d)(\d{4})\s*년")
 VEHICLE_REQUEST = re.compile(r"방문\s*(?:차량|차(?=\s|$)|주차)|(?:차량|차)\s*(?:번호\s*)?등록")
 VEHICLE_ARRIVAL = re.compile(r"방문|와요|옵니다|올\s*거예요|들어와요")
-VISIT_DATE_STATEMENT = re.compile(rf"방문\s*(?:날짜|일정|예정)\s*(?:은|는|을|를|:)?\s*(?:{DAY.pattern})")
+VISIT_DATE_STATEMENT = re.compile(rf"방문\s*(?:날짜|일정|예정)\s*(?:은|는|을|를|:)?\s*(?:{DAY.pattern}|모래)")
 
 
 def facility_code(text: str) -> str | None:
@@ -227,7 +227,9 @@ class ExtensionFlow:
             self.resource = service[0]
         if day:
             self.day = day
-        content = re.sub(rf"(?:{DAY.pattern})(?:에|으로|로)?", "", text).strip(" ,")
+        if not day and DATE_LABEL.search(text):
+            return bool(service)
+        content = re.sub(rf"(?:{DAY.pattern})(?:에|으로|로)?", "", date_words(text)).strip(" ,")
         meaningful = not SERVICE_ONLY.fullmatch(compact(content)) and text not in CONFIRMED | REJECTED
         meaningful = meaningful and bool(re.search(r"[가-힣]{2}", content)) and not re.fullmatch(
             r"(?:(?:잘|아직)\s*)?모르겠어요|몰라요|(?:아|어|그)+", content,

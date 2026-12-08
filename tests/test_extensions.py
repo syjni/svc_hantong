@@ -60,6 +60,8 @@ def requests(context, call):
 def test_relative_dates_and_korean_clock():
     assert spoken_date("내일 오전", NOW.date()) == date(2026, 12, 9)
     assert spoken_date("모레 2시", NOW.date()) == date(2026, 12, 10)
+    assert spoken_date("원하는 날짜는 모래예요.", NOW.date()) == date(2026, 12, 10)
+    assert spoken_date("현관 모래를 치워 주세요.", NOW.date()) is None
     assert spoken_clock("오전 열한 시") == (11, 0, "오전")
     assert spoken_clock("오후 두 시 반") == (14, 30, "오후")
 
@@ -208,6 +210,16 @@ def test_service_can_correct_date_and_save_today(context):
     assert "이불 세탁" in saved.detail and saved.scheduled_at.astimezone(KST).date() == NOW.date()
 
 
+def test_service_date_alias_does_not_replace_actual_details(context):
+    call = new_call(context)
+    call.receive("현관 모래를 치우는 청소 업체 연결해 주세요.")
+    answer = call.receive("원하는 날짜는 모래예요.")
+    assert "12월 10일" in answer and "현관 모래를 치우는" in answer
+    call.receive("네.")
+    [saved] = requests(context, call)
+    assert "현관 모래를 치우는" in saved.detail
+
+
 def test_service_with_gas_smell_hands_off_without_request(context):
     call = new_call(context)
     call.receive(SERVICE)
@@ -311,6 +323,7 @@ def test_fee_is_not_read_when_a_hazard_requires_handoff(fee_home):
 @pytest.mark.parametrize(("speech", "plate"), [
     ("십이가 삼사오육", "12가3456"),
     ("십 이 가 삼 사 오 육이에요.", "12가3456"),
+    ("차량 번호는 십 이 가 삼 천 사 백 오 십 육 이에요.", "12가3456"),
     ("120나 공공오육입니다.", "120나0056"),
     ("12가 3456 내일 와요.", "12가3456"),
     ("차량 번호는 12가 34567이에요.", None),

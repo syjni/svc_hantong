@@ -8,10 +8,18 @@ DAY = re.compile(r"오늘|내일|글피|모레|\d{4}-\d{2}-\d{2}|\d{1,2}\s*월\s
 CLOCK = re.compile(r"(오전|오후|저녁|아침)?\s*(\d{1,2}|[가-힣]+)\s*시(?!간)(?:\s*(반|\d{1,2})\s*분?)?")
 PERIOD = re.compile(r"오전|오후|저녁|아침")
 NATIVE_HOUR = dict(zip("한 두 세 네 다섯 여섯 일곱 여덟 아홉 열 열한 열두".split(), range(1, 13)))
+DATE_LABEL = re.compile(r"^(?:(?:원하는|희망하는|방문할|예약할|방문)\s*)?(?:날짜|일정|방문일)(?:은|는|이|가|:)?\s*")
+SPOKEN_MORAE = re.compile(
+    r"^모래(?=\s*(?:(?:에|예요|이에요|입니다|요|로|로요)?[.!?。？！]*$|오전|오후|아침|저녁|\d+\s*시))"
+)
+
+
+def date_words(text: str) -> str:
+    return SPOKEN_MORAE.sub("모레", DATE_LABEL.sub("", text.strip()))
 
 
 def spoken_date(text: str, today: date) -> date | None:
-    if not (match := DAY.search(text)):
+    if not (match := DAY.search(date_words(text))):
         return None
     token = match[0]
     relative = {"오늘": 0, "내일": 1, "모레": 2, "글피": 3}
