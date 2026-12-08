@@ -12,6 +12,7 @@ from app.actions.deadline import KST
 from app.db.models import Complex, ExtensionRequest, Fee, Household, Ticket, VirtualDevice
 from app.db.session import get_engine
 from app.dialog.korean import spoken_won
+from app.dialog.plate import parse_plate
 from app.dialog.schedule import spoken_clock, spoken_date
 from app.dialog.state_machine import Dialog
 from app.llm.rules import RuleAdapter
@@ -23,6 +24,7 @@ from app.voice.runtime import CallRuntime
 NOW = datetime(2026, 12, 8, 10, tzinfo=KST)
 BOOK = "내일 오전에 헬스장 예약하고 싶어요."
 SERVICE = "모레에 청소 업체 연결해 주세요."
+VEHICLE = "내일 방문 차량 십이가 삼사오육 등록해 주세요."
 
 
 @pytest.fixture
@@ -140,7 +142,7 @@ def test_facility_fallback_correction_is_called_once_and_rechecked_for_risk(cont
     assert model.calls == 1 and requests(context, call) == []
 
 
-def test_staff_list_displays_reservation_and_mock_message(context, monkeypatch):
+def test_staff_list_displays_extension_badges_and_mock_message(context, monkeypatch):
     monkeypatch.setenv("STAFF_PASSWORD", "local-test")
     call = new_call(context)
     call.receive(BOOK)
@@ -149,6 +151,9 @@ def test_staff_list_displays_reservation_and_mock_message(context, monkeypatch):
     service.receive(SERVICE)
     service.receive("욕실 청소요.")
     service.receive("네.")
+    vehicle = new_call(context)
+    vehicle.receive(VEHICLE)
+    vehicle.receive("네.")
 
     def db_override():
         with context[0]() as db:
@@ -164,6 +169,7 @@ def test_staff_list_displays_reservation_and_mock_message(context, monkeypatch):
             assert listing.status_code == 200 and "보낸 문자 · 모의 발송" in listing.text
             assert "헬스장" in listing.text and "2026.12.09 09:00" in listing.text
             assert "생활 서비스" in listing.text and "욕실 청소요" in listing.text
+            assert ">차량</strong>" in listing.text and "12가3456" in listing.text
             filtered = client.get("/staff/requests?kind=service")
             assert filtered.status_code == 200 and "욕실 청소요" in filtered.text
             assert "헬스장" not in filtered.text
@@ -300,3 +306,63 @@ def test_fee_is_not_read_when_a_hazard_requires_handoff(fee_home):
     call = new_call(fee_home)
     answer = call.receive("관리비 얼마예요? 지금 집에서 가스 냄새가 나요.")
     assert "관리사무소로 연결" in answer and "십오만" not in answer
+
+
+@pytest.mark.parametrize(("speech", "plate"), [
+    ("십이가 삼사오육", "12가3456"),
+    ("십 이 가 삼 사 오 육이에요.", "12가3456"),
+    ("120나 공공오육입니다.", "120나0056"),
+    ("12가 3456 내일 와요.", "12가3456"),
+    ("차량 번호는 12가 34567이에요.", None),
+    ("날짜는 12월 12일이에요.", None),
+])
+def test_plate_accepts_spoken_and_written_digits_without_inventing_missing_digits(speech, plate):
+    assert parse_plate(speech) == plate
+
+
+def test_vehicle_consent_records_plate_and_date_once(context):
+    provider_id = f"test-{uuid4()}"
+    for _ in range(2):
+        call = new_call(context, provider_id=provider_id)
+        assert "일, 이, 가, 삼, 사, 오, 육" in call.receive(VEHICLE)
+        assert call.can_receive_dtmf
+        assert "방문 차량을 등록했어요" in call.receive(Dtmf("1"))
+        call.finish()
+    [saved] = requests(context, call)
+    assert saved.kind == "vehicle" and saved.resource == "12가3456"
+    assert saved.scheduled_at.astimezone(KST).date() == date(2026, 12, 9)
+
+
+def test_vehicle_refusal_does_not_register(context):
+    call = new_call(context)
+    call.receive(VEHICLE)
+    assert "바꿀까요" in call.receive(Dtmf("2"))
+    assert not call.can_receive_dtmf and requests(context, call) == []
+    assert "취소했어요" in call.receive("등록은 안 할게요.")
+
+
+def test_vehicle_asks_for_missing_date_then_rereads_correction(context):
+    call = new_call(context)
+    assert "날짜를 말씀해 주세요" in call.receive("방문 차량 십이가 삼사오육을 등록해 주세요.")
+    assert "12월 9일" in call.receive("방문 날짜는 내일이에요.")
+    assert "바꿀까요" in call.receive("아니요, 십이가 삼사오로요.")
+    assert not call.can_receive_dtmf
+    answer = call.receive("아니요, 십이가 삼사오육 말고 십이나 공공오육, 모레예요.")
+    assert "일, 이, 나, 영, 영, 오, 육" in answer and "12월 10일" in answer
+    assert requests(context, call) == []
+    call.receive("네.")
+    [saved] = requests(context, call)
+    assert saved.resource == "12나0056"
+
+
+def test_vehicle_risk_overrides_registration(context):
+    call = new_call(context)
+    call.receive(VEHICLE)
+    assert "관리사무소로 연결" in call.receive("네. 그런데 주방에서 가스 냄새가 나요.")
+    assert not call.can_receive_dtmf and requests(context, call) == []
+
+
+def test_vehicle_cannot_be_registered_for_other_household(context):
+    call = new_call(context)
+    assert "등록된 세대에만" in call.receive(f"윗집 {VEHICLE}")
+    assert not call.can_receive_dtmf and requests(context, call) == []

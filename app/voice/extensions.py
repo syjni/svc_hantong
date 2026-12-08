@@ -10,6 +10,7 @@ from app.actions.deadline import KST, korean_datetime
 from app.actions.extensions import DEVICE_LABELS, ExtensionSubmission, available_slots
 from app.db.models import ExtensionRequest, Facility, Fee, Household
 from app.dialog.korean import spoken_won, with_particle
+from app.dialog.plate import parse_plate, spoken_plate
 from app.dialog.schedule import DAY, PERIOD, meeting_time, spoken_clock, spoken_date
 from app.dialog.state_machine import CONFIRMED, REJECTED
 from app.dialog.templates import BUTTON_CONFIRMATION, FURTHER_HELP
@@ -28,10 +29,14 @@ DEVICE_INTAKE = "DEVICE_INTAKE"
 DEVICE_CONFIRM = "DEVICE_CONFIRM"
 DEVICE_DONE = "DEVICE_DONE"
 FEE_LOOKUP = "FEE_LOOKUP"
+VEHICLE_INTAKE = "VEHICLE_INTAKE"
+VEHICLE_CONFIRM = "VEHICLE_CONFIRM"
+VEHICLE_DONE = "VEHICLE_DONE"
 EXTENSION_STATES = {
     "reservation": (RESERVATION_INTAKE, RESERVATION_DONE),
     "service": (SERVICE_INTAKE, SERVICE_DONE),
     "device": (DEVICE_INTAKE, DEVICE_DONE),
+    "vehicle": (VEHICLE_INTAKE, VEHICLE_DONE),
 }
 UNVERIFIED = "등록된 세대가 확인되지 않아 요청을 진행할 수 없어요. 관리사무소에 문의해 주세요."
 CANCELED = "요청을 취소했어요."
@@ -57,11 +62,17 @@ DEVICE_SAVED = "가상 기기에 반영했어요."
 FEE_READY = "이번 달 관리비를 안내해 드릴게요."
 FEE_UNAVAILABLE = "이번 달 관리비 고지서가 아직 없어요."
 FEE_OTHER_PERIOD = "이번 달 관리비만 안내할 수 있어요. 다른 달은 관리사무소에 문의해 주세요."
+VEHICLE_READY = "방문 차량 정보를 확인했어요."
+ASK_PLATE = "차량 번호를 숫자와 한글 한 글자까지 천천히 말씀해 주세요."
+ASK_VISIT_DATE = "어느 날 방문하나요? 날짜를 말씀해 주세요."
+VEHICLE_SAVED = "방문 차량을 등록했어요."
+VEHICLE_OTHER_HOME = "방문 차량은 발신 번호가 등록된 세대에만 등록할 수 있어요."
 FIXED_PROMPTS = (UNVERIFIED, CANCELED, ASK_FACILITY, ASK_DATE, ASK_TIME, ASK_CHANGE, AVAILABLE, NO_SLOT,
                  NO_ALTERNATIVE, ASK_CHOICE, RESERVED, ASK_SERVICE_DATE, ASK_SERVICE_DETAIL, SERVICE_READY, SERVICE_SAVED,
                  DEVICE_READY, ASK_DEVICE, ASK_DEVICE_ACTION, DEVICE_OTHER_HOME, GAS_DEVICE_REFUSAL, DEVICE_SAVED,
-                 FEE_READY, FEE_UNAVAILABLE, FEE_OTHER_PERIOD)
-CANCEL = re.compile(r"취소|(?:예약|신청)(?:은|는|을|를)?\s*(?:안\s*할|하지\s*[마않]|하고\s*싶지)|그만할")
+                 FEE_READY, FEE_UNAVAILABLE, FEE_OTHER_PERIOD,
+                 VEHICLE_READY, ASK_PLATE, ASK_VISIT_DATE, VEHICLE_SAVED, VEHICLE_OTHER_HOME)
+CANCEL = re.compile(r"취소|(?:예약|신청|등록)(?:은|는|을|를)?\s*(?:안\s*할|하지\s*[마않]|하고\s*싶지)|그만할")
 SERVICE = re.compile(r"이사|청소(?!기)|세탁(?!기)")
 SERVICE_REQUEST = re.compile(r"업체|신청|연결|불러|맡겨|예약|부탁")
 SERVICE_ONLY = re.compile(
@@ -77,6 +88,9 @@ DEVICE_NEGATION = re.compile(r"(?:켜|끄|틀)지\s*(?:마|말|않)|안\s*(?:켜
 OTHER_MONTH = re.compile(r"지난\s*달|저번\s*달|다음\s*달|전월|작년|내년")
 EXPLICIT_MONTH = re.compile(r"(?<!\d)(\d{1,2})\s*월")
 EXPLICIT_YEAR = re.compile(r"(?<!\d)(\d{4})\s*년")
+VEHICLE_REQUEST = re.compile(r"방문\s*(?:차량|차(?=\s|$)|주차)|(?:차량|차)\s*(?:번호\s*)?등록")
+VEHICLE_ARRIVAL = re.compile(r"방문|와요|옵니다|올\s*거예요|들어와요")
+VISIT_DATE_STATEMENT = re.compile(rf"방문\s*(?:날짜|일정|예정)\s*(?:은|는|을|를|:)?\s*(?:{DAY.pattern})")
 
 
 def facility_code(text: str) -> str | None:
@@ -89,6 +103,15 @@ def is_reservation(text: str) -> bool:
     return (
         "예약" in value and (facility_code(value) is not None or not re.search(r"기사|수리|방문|공지|차량|진료", value))
     )
+
+
+def is_vehicle_request(text: str) -> bool:
+    return bool(VEHICLE_REQUEST.search(text) or (VEHICLE_ARRIVAL.search(text) and parse_plate(text)))
+
+
+def mentions_other_household(text: str) -> bool:
+    text = compact(text)
+    return any(compact(term) in text for term in privacy_rules().other_households)
 
 
 @dataclass(frozen=True)
@@ -129,7 +152,9 @@ class ExtensionFlow:
             self.reset()
             return ExtensionReply(fee_answer(sessions, home_id, text, now), FEE_LOOKUP)
         if not self.active:
-            if is_gas_control(text) or (DEVICE.search(text) and device_action(text)):
+            if is_vehicle_request(text):
+                kind = "vehicle"
+            elif is_gas_control(text) or (DEVICE.search(text) and device_action(text)):
                 kind = "device"
             elif SERVICE.search(text) and SERVICE_REQUEST.search(text):
                 kind = "service"
@@ -143,6 +168,9 @@ class ExtensionFlow:
         if kind == "device" and (denial := device_denial(text)):
             self.reset()
             return ExtensionReply(denial, DEVICE_DONE)
+        if kind == "vehicle" and mentions_other_household(text):
+            self.reset()
+            return ExtensionReply(VEHICLE_OTHER_HOME, VEHICLE_DONE)
         if CANCEL.search(text):
             self.reset()
             return ExtensionReply(CANCELED, done_state)
@@ -166,6 +194,8 @@ class ExtensionFlow:
             return self._service(answer, now, rewrite)
         if kind == "device":
             return self._device(answer, now, rewrite)
+        if kind == "vehicle":
+            return self._vehicle(answer, now, rewrite)
 
         with sessions() as db:
             home = db.get(Household, home_id)
@@ -244,6 +274,39 @@ class ExtensionFlow:
             self.detail = action
         return bool(match or action)
 
+    def _vehicle(self, text: str, now: datetime, rewrite: Callable[[str, str], str | None]) -> ExtensionReply:
+        extracted = self._extract_vehicle(text, now)
+        if not extracted and (corrected := rewrite("vehicle", text)):
+            if mentions_other_household(corrected):
+                self.reset()
+                return ExtensionReply(VEHICLE_OTHER_HOME, VEHICLE_DONE)
+            extracted = self._extract_vehicle(corrected, now)
+        if not extracted and self.resource is not None and self.day is not None:
+            self.selected = None
+            return ExtensionReply(ASK_CHANGE, VEHICLE_INTAKE)
+        return self._offer_vehicle(now)
+
+    def _extract_vehicle(self, text: str, now: datetime) -> bool:
+        text = re.split(r"말고|아니라", text)[-1]
+        if plate := parse_plate(text):
+            self.resource = plate
+        if day := spoken_date(text, now.astimezone(KST).date()):
+            self.day = day
+        return bool(plate or day)
+
+    def _offer_vehicle(self, now: datetime) -> ExtensionReply:
+        self.selected = None
+        if self.resource is None:
+            return ExtensionReply(ASK_PLATE, VEHICLE_INTAKE)
+        if self.day is None or self.day < now.astimezone(KST).date():
+            return ExtensionReply(ASK_VISIT_DATE, VEHICLE_INTAKE)
+        self.selected = meeting_time(self.day, 0)
+        return ExtensionReply(
+            f"{VEHICLE_READY} 차량 번호는 {spoken_plate(self.resource)}입니다. "
+            f"{self.day.month}월 {self.day.day}일 방문으로 등록할까요? {BUTTON_CONFIRMATION}",
+            VEHICLE_CONFIRM,
+        )
+
     def _choose(self, text: str) -> datetime | None:
         if self.options and re.fullmatch(r"첫\s*번째(?:요)?|첫째(?:요)?|처음\s*시간(?:이요)?", text):
             return self.options[0]
@@ -309,6 +372,8 @@ class ExtensionFlow:
         if self.kind == "device":
             self.reset()
             return ExtensionReply(UNVERIFIED, DEVICE_DONE)
+        if self.kind == "vehicle":
+            return self._offer_vehicle(now)
         return self._offer(db, home, now)
 
     def receipt(self, request: ExtensionRequest) -> str:
@@ -318,6 +383,8 @@ class ExtensionFlow:
             device = with_particle(DEVICE_LABELS[request.resource], "을", "를")
             action = "켰어요." if request.detail == "on" else "껐어요."
             return f"{DEVICE_SAVED} {device} {action} {FURTHER_HELP}"
+        if request.kind == "vehicle":
+            return f"{VEHICLE_SAVED} {FURTHER_HELP}"
         sms = " 문자로도 보내 드릴게요." if request.sms_status == "SIMULATED" else ""
         return f"{RESERVED}{sms} {FURTHER_HELP}"
 
@@ -336,7 +403,7 @@ def device_denial(text: str) -> str | None:
         return GAS_DEVICE_REFUSAL
     if DEVICE_NEGATION.search(re.split(r"말고|아니라", text)[-1]):
         return CANCELED
-    if any(compact(term) in compact(text) for term in privacy_rules().other_households):
+    if mentions_other_household(text):
         return DEVICE_OTHER_HOME
     return None
 

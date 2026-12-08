@@ -197,3 +197,7 @@ docker compose run --rm -T app python -m seed --reset-demo-tickets
 ### 관리비 조회
 
 기본 가상 세대인 101동 1203호에 이번 달 관리비 153,000원을 시드한다. `docker compose run --rm app python -m seed`를 실행한 뒤 기본 발신번호로 걸어 “이번 달 관리비 얼마예요?”라고 말하면 금액과 매월 25일 납부 기한을 안내한다.
+
+### 방문 차량 등록
+
+시뮬레이터에서 “내일 방문 차량 십이가 삼사오육 등록해 주세요”라고 말한다. 날짜나 번호를 바꾸면 새 내용을 읽는다. 동의하거나 통화 화면에서 1번을 누르면 `/staff/requests?kind=vehicle`에 차량 번호와 방문일이 표시된다.

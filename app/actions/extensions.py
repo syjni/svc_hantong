@@ -51,7 +51,7 @@ def save_extension(db: Session, call: Call, submission: ExtensionSubmission, now
         return None
     if submission.kind == "reservation" and submission.scheduled_at <= now:
         return None
-    if submission.kind == "service" and submission.scheduled_at.astimezone(KST).date() < now.astimezone(KST).date():
+    if submission.kind in {"service", "vehicle"} and submission.scheduled_at.astimezone(KST).date() < now.astimezone(KST).date():
         return None
     request = ExtensionRequest(
         idempotency_key=key, call_id=call.id, household_id=home.id, kind=submission.kind, resource=submission.resource,

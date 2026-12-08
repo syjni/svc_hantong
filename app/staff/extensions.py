@@ -7,7 +7,7 @@ from app.staff.presentation import render
 from app.staff.tickets import StaffDB
 
 router = APIRouter(prefix="/staff", dependencies=[Depends(require_staff)])
-KINDS = {"reservation": "예약", "service": "생활 서비스"}
+KINDS = {"reservation": "예약", "service": "생활 서비스", "vehicle": "차량"}
 
 
 @router.get("/requests")

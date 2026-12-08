@@ -28,7 +28,7 @@ from app.safety.hazards import WATER_CONTACT, HazardGate, HazardRule, RiskAction
 from app.safety.privacy import PrivacyAction, PrivacyDecision, inspect_privacy, privacy_rules
 from app.settings import get_notice_stale_hours
 from app.voice.channels import CallChannel, Dtmf
-from app.voice.extensions import UNVERIFIED, ExtensionFlow
+from app.voice.extensions import UNVERIFIED, VISIT_DATE_STATEMENT, ExtensionFlow, is_vehicle_request
 
 DECLINED_OFFER = REJECTED | {"괜찮아요", "아니 괜찮아요", "아니요 괜찮아요", "아뇨 괜찮아요", "연결 안 해도 돼요"}
 OFFER_DECLINED_REPLY = f"알겠어요. {FURTHER_HELP}"
@@ -224,7 +224,12 @@ class CallRuntime:
             self.dialog.state in {DialogState.INTENT, DialogState.AS_SAVED}
             and not (self._address_confirmation or self._recent_confirmation or self._office_offered or self._lookup_offer)
         ):
-            if END.fullmatch(normalized.rstrip(" .!?。？！")) or lookup_kind(normalized):
+            lookup = lookup_kind(normalized)
+            vehicle_date = (
+                lookup == "status" and (self.extension.kind == "vehicle" or is_vehicle_request(normalized))
+                and VISIT_DATE_STATEMENT.search(normalized)
+            )
+            if END.fullmatch(normalized.rstrip(" .!?。？！")) or (lookup and not vehicle_date):
                 if self.extension.active:
                     self.extension.reset()
             else:
