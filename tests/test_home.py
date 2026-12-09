@@ -95,6 +95,40 @@ def test_refresh_reads_device_change_from_call(homes):
     assert client.get("/home/bookings").text.count("12가3456") == 1
 
 
+def test_resident_pages_and_call_share_one_settings_dialog(homes):
+    client, _, owner, _, ticket_id = homes
+    login(client, owner)
+    for path in ("/home", "/home/bookings", "/home/notices", "/home/tickets",
+                 f"/home/tickets/{ticket_id}", "/call"):
+        page = client.get(path)
+        assert page.status_code == 200
+        assert page.text.count('id="open-settings"') == page.text.count('id="call-settings"') == 1
+        assert page.text.count('aria-pressed=') == 3
+        assert "/static/resident.css" in page.text and "/static/ui.js" in page.text
+
+
+def test_confirmed_service_uses_same_display_text_on_home_and_staff(homes, monkeypatch):
+    from app.staff.tickets import staff_db
+
+    client, sessions, owner, _, _ = homes
+    monkeypatch.setitem(app.dependency_overrides, staff_db, app.dependency_overrides[home_db])
+    monkeypatch.setenv("STAFF_PASSWORD", "local-test")
+    call = CallRuntime(sessions, Dialog(RuleAdapter()), f"test-{uuid4()}", owner)
+    call.start()
+    call.receive("모레에 청소 업체 연결해 주세요.")
+    call.receive("욕실과 창틀 청소요.")
+    assert "담당자에게 남겼어요" in call.receive("네.")
+    call.finish()
+    home = login(client, owner)
+    form = client.get("/staff/login").text
+    csrf = form.split('name="csrf" value="')[1].split('"')[0]
+    client.post("/staff/login", data={"password": "local-test", "csrf": csrf})
+    staff = client.get("/staff/requests?kind=service").text
+    assert "예약·신청" in staff and "확장 요청" not in staff
+    for page in (home, client.get("/home/bookings").text, staff):
+        assert "욕실과 창틀 청소" in page and "욕실과 창틀 청소요" not in page
+
+
 def test_home_prioritizes_urgent_and_limits_lists(homes):
     client, sessions, owner, _, _ = homes
     with sessions.begin() as db:

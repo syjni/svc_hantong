@@ -62,7 +62,7 @@ def test_short_leak_is_boosted_and_waits_for_stream_final(spoken):
     options = parse_qs(Deepgram("unused").query(900))
     assert options["model"] == ["nova-3"] and options["endpointing"] == ["900"]
     assert options["language_hint"] == ["ko"] and spoken in options["keyterm"]
-    assert {"물이 새요", "누수", "욕실", "주방", "베란다", "천장", "가스", "콘센트"} <= set(options["keyterm"])
+    assert {"물이 새요", "누수", "욕실", "주방", "베란다", "천장", "가스", "콘센트", "헬스장"} <= set(options["keyterm"])
 
     parts = []
     result = {"type": "Results", "channel": {"alternatives": [{"transcript": spoken}]}}
@@ -176,6 +176,87 @@ def test_browser_channel_runs_intake_and_stores_playback_latency(monkeypatch, st
             assert latencies == list(range(1801, 1807))
             timings = db.scalars(select(CallTurn).where(CallTurn.call_id == call_id, CallTurn.dialog_ms.is_not(None))).all()
             assert all(item.stt_ms == 950 and item.response_content_ms > item.response_latency_ms for item in timings)
+        transaction.rollback()
+
+
+@pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="requires migrated PostgreSQL")
+@pytest.mark.parametrize("streaming", [False, True])
+def test_interruption_preserves_reply_and_next_utterance_during_synthesis(monkeypatch, streaming):
+    audio = wav_bytes()
+    lines = ("물이 새요.", "욕실 천장에서 어제부터 가끔 한 방울씩 떨어져요.")
+    speech = iter(lines)
+    interrupted = [Event(), Event()]
+    synthesis_started = [Event(), Event()]
+
+    class TestWhisper:
+        name = "test-whisper"
+
+        def transcribe(self, payload):
+            assert payload == audio
+            return next(speech)
+
+    class TestNova3(Deepgram):
+        async def open(self, _):
+            self.events = asyncio.Queue()
+
+        async def pcm(self, payload):
+            assert payload == bytes(640)
+            self.events.put_nowait({
+                "type": "Results", "is_final": True, "speech_final": True,
+                "channel": {"alternatives": [{"transcript": next(speech)}]},
+            })
+
+        async def event(self):
+            return await self.events.get()
+
+    class TestTTS:
+        count = 0
+
+        def synthesize(self, _):
+            index = self.count
+            self.count += 1
+            if index < len(interrupted):
+                synthesis_started[index].set()
+                assert interrupted[index].wait(timeout=5)
+            return audio
+
+    class TestCache:
+        def get(self, _):
+            return None
+
+    read_ack = browser.BrowserChannel._ack
+
+    async def observe_ack(channel):
+        ack = await read_ack(channel)
+        if ack.get("type") == "interrupt":
+            interrupted[ack["id"] - 1].set()
+        return ack
+
+    monkeypatch.setenv("LLM_PROVIDER", "rule")
+    monkeypatch.setattr(browser, "recognizer", (lambda: TestNova3("unused")) if streaming else TestWhisper)
+    monkeypatch.setattr(browser, "synthesizer", TestTTS)
+    monkeypatch.setattr(browser, "PromptCache", TestCache)
+    monkeypatch.setattr(browser.BrowserChannel, "_ack", observe_ack)
+    with get_engine().connect() as connection, connection.begin() as transaction:
+        sessions = sessionmaker(bind=connection, join_transaction_mode="create_savepoint")
+        monkeypatch.setattr(browser, "sessionmaker", lambda **_: sessions)
+        with TestClient(app, base_url="http://localhost:8000") as client:
+            with client.websocket_connect("ws://localhost:8000/call/ws", headers={"Origin": "http://localhost:8000"}) as socket:
+                assert socket.receive_json()["streaming"] is streaming
+                reply = socket.receive_json()
+                assert "대화가 기록됩니다" in reply["text"]
+                for index, line in enumerate(lines):
+                    assert reply["type"] == "reply" and synthesis_started[index].wait(timeout=5)
+                    socket.send_json({"type": "interrupt", "id": reply["id"]})
+                    socket.send_bytes(bytes(640) if streaming else audio)
+                    assert socket.receive_json() == {"type": "done", "id": reply["id"], "ttsMs": None}
+                    assert socket.receive_json()["type"] == "heard"
+                    reply = socket.receive_json()
+                    assert reply["residentText"] == line
+                assert "전등이나 콘센트" in reply["text"]
+                while socket.receive_json()["type"] == "chunk":
+                    socket.receive_bytes()
+                socket.send_json({"type": "played", "id": reply["id"]})
         transaction.rollback()
 
 

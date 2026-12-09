@@ -47,7 +47,8 @@ CONTACT_AFFIRMATION = re.compile(
     r"(?:네|예|응)?(?:물[이은]?)?(?:닿아(?:요)?|닿습니다|닿네요|닿고있어요|닿는것같아요|닿는것같습니다)"
 )
 CONTACT_DENIAL = re.compile(
-    r"(?:네|예|응|아니요|아뇨)?(?:물[이은]?)?(?:안닿아(?:요)?|안닿습니다|닿지(?:는)?않(?:아요|습니다))"
+    r"(?:네|예|응|아니요|아뇨)?(?:물[이은]?)?"
+    r"(?:안닿(?:아(?:요)?|습니다|는다)?|닿지(?:는)?않(?:아(?:요)?|습니다|는다))"
 )
 COORDINATED = frozenset({"이나", "나", "또는", "및", "와", "과", "랑", "이랑", "및또는"})
 
@@ -94,6 +95,17 @@ def hazard_rules() -> tuple[HazardRule, ...]:
 @cache
 def _water_electric_rule() -> HazardRule:
     return next(rule for rule in hazard_rules() if rule.id == "water_electric")
+
+
+@cache
+def _nearby_fixture_answer() -> re.Pattern[str]:
+    fixtures = "|".join(re.escape(name) for name in _water_electric_rule().require_any if " " not in name)
+    nearby = r"(?:가까이|근처|주변|(?:바로)?옆)에?"
+    return re.compile(
+        rf"(?:아|야|좀)*(?:네|예|응)?(?:{nearby})?(?:{fixtures})(?:은|는|이|가)?(?:{nearby})?"
+        r"(?:있(?:어(?:요)?|습니다|네요|다(?:고(?:요)?|니까(?:요)?)?|잖아(?:요)?|음)?"
+        r"|가까워(?:요)?|가깝(?:다|습니다)|이에요|이야)?"
+    )
 
 
 def _answer_text(raw: str) -> str:
@@ -226,17 +238,31 @@ def inspect_risk(raw: str, *, water_context: bool = False, cleared: str | None =
     return _inspect_risk(remaining, water_context=water_context, cleared=cleared)
 
 
-def _inspect_risk(raw: str, *, water_context: bool, cleared: str | None) -> RiskDecision | None:
+def _inspect_risk(
+    raw: str, *, water_context: bool, cleared: str | None, checking_water_near_electricity: bool = False,
+) -> RiskDecision | None:
     # Preserve a negation at the end of a compound clause before splitting it.
     normalized = raw.replace("없고", "없어요,").replace("않고", "않아요,")
     water_rule = _water_electric_rule()
     candidates = []
     nearby_water = False
     nearby_leak = False
+    fixtures_present = False
     for clause in filter(str.strip, CLAUSE_BREAK.split(normalized)):
         carry_water = nearby_leak or (nearby_water and bool(WATER_CONTACT.search(clause)))
-        candidates.extend(_matches(clause, water_context or carry_water))
         text = _polarity_text(clause)
+        matches = _matches(clause, water_context or carry_water)
+        if checking_water_near_electricity:
+            # A bare fixture description answers the proximity question. A separate
+            # clause can confirm or deny contact without repeating the fixture name.
+            if _nearby_fixture_answer().fullmatch(text):
+                fixtures_present = True
+                matches = [match for match in matches if match.rule.id != water_rule.id]
+            elif CONTACT_DENIAL.fullmatch(text):
+                matches.append(RiskDecision(RiskAction.NO_CONTACT, water_rule))
+            elif CONTACT_AFFIRMATION.fullmatch(text):
+                matches.append(RiskDecision(RiskAction.HANDOFF, water_rule))
+        candidates.extend(matches)
         nearby_water = _mentions_water(clause, water_rule)
         nearby_leak = nearby_water and bool(
             WATER_FLOW.search(text) and (not WATER_FLOW_DENIAL.search(text) or UNCERTAIN_NEGATION.search(text))
@@ -248,7 +274,11 @@ def _inspect_risk(raw: str, *, water_context: bool, cleared: str | None) -> Risk
                  and not (rule.id == cleared and action == RiskAction.CONFIRM and not item.confirm_positive)),
                 None,
             ):
+                if fixtures_present and action == RiskAction.NO_CONTACT and rule.id == water_rule.id:
+                    return replace(found, fixtures_present=True)
                 return found
+    if fixtures_present:
+        return RiskDecision(RiskAction.CONFIRM, water_rule, confirm_positive=True, fixtures_present=True)
     return None
 
 
@@ -271,7 +301,10 @@ class HazardGate:
     ) -> tuple[RiskDecision | None, str]:
         water_context = water_context or checking_water_near_electricity
         remaining, removed = _without_denied_clauses(raw, water_context)
-        candidate = _inspect_risk(remaining, water_context=water_context, cleared=cleared)
+        candidate = _inspect_risk(
+            remaining, water_context=water_context, cleared=cleared,
+            checking_water_near_electricity=checking_water_near_electricity,
+        )
         if (pending := self.pending) is not None and not inferred:
             if pending.rule.id in removed:
                 self.pending = None

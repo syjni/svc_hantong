@@ -18,7 +18,11 @@ const confirmation = document.querySelector('#confirm-heading');
 const urgent = document.querySelector('#call-urgent');
 const urgentMessage = document.querySelector('#call-urgent-message');
 const receipt = document.querySelector('#call-receipt');
+const settings = document.querySelector('#call-settings');
 const RATE = 16000;
+const BARGE_FRAMES = 4; // Four 20 ms worklet frames filter brief clicks.
+const PRE_ROLL_FRAMES = 10;
+const MAX_STARTUP_FRAMES = 900;
 let active;
 
 function setStatus(call, mode, message) {
@@ -75,12 +79,9 @@ function showCaption(speaker, text) {
   if (speaker === 'hantong') bubble.append(face.cloneNode(true));
   bubble.append(name, line);
   caption.append(bubble);
-  if (caption.children.length > 3) caption.firstElementChild.remove();
-  [...caption.children].forEach((item, index) => {
-    const age = caption.children.length - index - 1;
-    item.classList.toggle('is-old1', age === 1);
-    item.classList.toggle('is-old2', age === 2);
-  });
+  const previous = bubble.previousElementSibling;
+  previous?.classList.add('is-old1');
+  previous?.previousElementSibling?.classList.replace('is-old1', 'is-old2');
   if (!urgent.hidden) revealLatest(urgent);
   else if (speaker === 'hantong') revealLatest(bubble);
 }
@@ -117,10 +118,34 @@ function encodeWav(chunks) {
 }
 
 function receiveMic(call, chunk) {
-  if (!call.listening || active !== call) return;
-  const end = chunk.start + chunk.samples.length;
+  if (active !== call) return;
+  const reply = call.reply;
+  if (!call.listening && !call.awaitingGreeting && (!reply || reply.finished || reply.closed)) return;
   const rms = Math.sqrt(chunk.samples.reduce((sum, sample) => sum + sample * sample, 0) / chunk.samples.length);
-  const voiced = rms >= 0.012;
+  chunk.voiced = rms >= 0.012;
+  if (call.listening) {
+    forwardMic(call, chunk);
+    return;
+  }
+  if (call.startupSpeech) {
+    if (call.startupSpeech.length < MAX_STARTUP_FRAMES) call.startupSpeech.push(chunk);
+    return;
+  }
+  rememberMic(call, chunk);
+  call.bargeFrames = rms >= 0.016 ? call.bargeFrames + 1 : 0;
+  if (call.bargeFrames < BARGE_FRAMES) return;
+  if (reply) interruptReply(call, reply, call.preRoll);
+  else call.startupSpeech = call.preRoll;
+}
+
+function rememberMic(call, chunk) {
+  call.preRoll.push(chunk);
+  if (call.preRoll.length > PRE_ROLL_FRAMES) call.preRoll.shift();
+}
+
+function forwardMic(call, chunk) {
+  const {voiced} = chunk;
+  const end = chunk.start + chunk.samples.length;
   if (call.streaming) {
     if (voiced) {
       call.lastVoice = end;
@@ -134,8 +159,7 @@ function receiveMic(call, chunk) {
     return;
   }
   if (!call.frames) {
-    call.preRoll.push(chunk);
-    if (call.preRoll.length > 10) call.preRoll.shift();
+    rememberMic(call, chunk);
     if (!voiced) return;
     if (call.continuing) {
       call.continuing = false;
@@ -177,8 +201,9 @@ function outputTime(context, scheduled) {
 }
 
 async function queueAudio(call, reply, chunk, audio) {
+  if (reply.finished) return;
   const decoded = await call.context.decodeAudioData(audio);
-  if (active !== call) return;
+  if (active !== call || reply.finished) return;
   const source = call.context.createBufferSource();
   source.buffer = decoded;
   source.connect(call.context.destination);
@@ -187,46 +212,75 @@ async function queueAudio(call, reply, chunk, audio) {
   reply.nextTime = start + decoded.duration;
   reply.firstSound ??= firstSound;
   if (!chunk.filler) reply.contentSound ??= start + audibleOffset(decoded, chunk.contentOffset ?? 0);
-  if (!chunk.filler && !reply.captioned) {
-    // An urgent announcement already has its own assertive live region.
-    if (!reply.urgent) showCaption('hantong', reply.text);
-    if (reply.receipt) showReceipt(reply.receipt);
-    reply.captioned = true;
-  }
   setStatus(call, 'speaking', chunk.filler ? (chunk.fillerText ?? '확인할게요.') : '한통이 말하고 있어요.');
-  reply.ended = new Promise(resolve => { source.onended = resolve; });
+  reply.sources.add(source);
+  reply.ended = new Promise(resolve => {
+    source.onended = () => {
+      reply.sources.delete(source);
+      resolve();
+    };
+  });
   source.start(start);
 }
 
-async function finishReply(call, reply, done) {
-  await reply.queue;
-  await reply.ended;
-  if (active !== call || call.socket.readyState !== WebSocket.OPEN) return;
+function playbackMetrics(call, reply) {
   const fromSpeechEnd = target => {
-    if (!Number.isFinite(target) || call.speechEnd === null || reply.dialogMs === null) return null;
+    if (
+      !Number.isFinite(target) || target > call.context.currentTime ||
+      call.speechEnd === null || reply.dialogMs == null
+    ) return null;
     const output = outputTime(call.context, target);
     return output === null ? null : Math.max(0, Math.round(output - call.speechEnd));
   };
-  const latencyMs = fromSpeechEnd(reply.firstSound);
-  const contentMs = fromSpeechEnd(reply.contentSound);
-  const sttMs = reply.dialogMs === null ? null : call.sttMs;
-  if (latencyMs !== null) {
-    const row = timings.insertRow();
-    for (const value of [latencyMs, contentMs, sttMs, reply.dialogMs, reply.llmCalled ? '호출' : '미호출', done.ttsMs]) {
-      row.insertCell().textContent = value ?? '—';
-    }
-  }
-  call.socket.send(JSON.stringify({type: 'played', id: reply.id, latencyMs, contentMs, sttMs}));
+  return {
+    latencyMs: fromSpeechEnd(reply.firstSound),
+    contentMs: fromSpeechEnd(reply.contentSound),
+    sttMs: reply.dialogMs == null ? null : call.sttMs,
+  };
+}
+
+function resumeMic(call, reply, buffered = []) {
   call.speechEnd = null;
   call.lastVoice = null;
+  call.frames = null;
   call.requestedFinal = false;
   call.continuing = false;
   call.sttMs = null;
-  if (!reply.closed) {
-    call.listening = true;
-    enableKeypad(reply.keypad);
-    setStatus(call, 'listening', reply.keypad ? '1번 또는 2번을 눌러도 돼요.' : '듣고 있어요. 말씀해 주세요.');
+  call.bargeFrames = 0;
+  call.preRoll = [];
+  if (reply.closed) return;
+  call.listening = true;
+  enableKeypad(reply.keypad && !buffered.length);
+  setStatus(call, 'listening', !buffered.length && reply.keypad ? '1번 또는 2번을 눌러도 돼요.' : '듣고 있어요. 말씀해 주세요.');
+  for (const chunk of buffered) {
+    if (!call.listening) break;
+    forwardMic(call, chunk);
   }
+}
+
+function interruptReply(call, reply, buffered) {
+  reply.finished = true;
+  for (const source of reply.sources) source.stop();
+  // The server reads the acknowledgement before any frames from the new turn.
+  call.socket.send(JSON.stringify({type: 'interrupt', id: reply.id, ...playbackMetrics(call, reply)}));
+  resumeMic(call, reply, buffered);
+}
+
+async function finishReply(call, reply, done) {
+  if (reply.finished) return;
+  await reply.queue;
+  await reply.ended;
+  if (reply.finished || active !== call || call.socket.readyState !== WebSocket.OPEN) return;
+  reply.finished = true;
+  const metrics = playbackMetrics(call, reply);
+  if (metrics.latencyMs !== null) {
+    const row = timings.insertRow();
+    for (const value of [metrics.latencyMs, metrics.contentMs, metrics.sttMs, reply.dialogMs, reply.llmCalled ? '호출' : '미호출', done.ttsMs]) {
+      row.insertCell().textContent = value ?? '—';
+    }
+  }
+  call.socket.send(JSON.stringify({type: 'played', id: reply.id, ...metrics}));
+  resumeMic(call, reply, call.bargeFrames ? call.preRoll : []);
 }
 
 function cleanup(call, message) {
@@ -257,7 +311,10 @@ async function startCall(event) {
   phone.dataset.phase = 'connecting';
   phone.parentElement.scrollTop = 0;
   window.scrollTo(0, 0);
-  const call = {listening: false, preRoll: [], frames: null, lastVoice: null, speechEnd: null, sttMs: null};
+  const call = {
+    awaitingGreeting: true, listening: false, preRoll: [], bargeFrames: 0,
+    frames: null, lastVoice: null, speechEnd: null, sttMs: null,
+  };
   active = call;
   startButton.disabled = true;
   orbButton.disabled = true;
@@ -288,8 +345,10 @@ async function startCall(event) {
     }
     setStatus(call, 'idle', '음성 모델을 준비하고 있어요.');
     call.socket.onmessage = event => {
+      if (active !== call) return;
       if (typeof event.data !== 'string') {
         const {reply, chunk} = call;
+        if (reply.finished) return;
         reply.queue = reply.queue.then(() => queueAudio(call, reply, chunk, event.data));
         reply.queue.catch(() => cleanup(call, '응답을 재생하지 못했어요.'));
         return;
@@ -318,20 +377,33 @@ async function startCall(event) {
         setStatus(call, 'thinking', '말씀을 확인하고 있어요.');
       }
       if (message.type === 'waiting' || message.type === 'reply') {
-        call.listening = false;
-        enableKeypad();
+        if (call.reply?.id === message.id) Object.assign(call.reply, message);
+        else call.reply = {...message, queue: Promise.resolve(), sources: new Set()};
+        const reply = call.reply;
         if (message.type === 'reply') {
+          call.awaitingGreeting = false;
           showCaption('resident', message.residentText);
           if (message.urgent) {
             call.urgent = true;
             urgentMessage.textContent = message.text;
             urgent.hidden = false;
+            settings.close();
+            setStatus(call, orb.dataset.mode, status.textContent);
             revealLatest(urgent);
+          } else {
+            showCaption('hantong', message.text);
           }
+          if (message.receipt) showReceipt(message.receipt);
         }
-        setStatus(call, 'thinking', '응답을 준비하고 있어요.');
-        if (call.reply?.id === message.id) Object.assign(call.reply, message);
-        else call.reply = {...message, queue: Promise.resolve()};
+        if (call.startupSpeech) {
+          const buffered = call.startupSpeech;
+          call.startupSpeech = null;
+          interruptReply(call, reply, buffered);
+        } else if (!reply.finished) {
+          call.listening = false;
+          enableKeypad();
+          setStatus(call, 'thinking', '응답을 준비하고 있어요.');
+        }
       }
       if (message.type === 'chunk') call.chunk = message;
       if (message.type === 'done') {

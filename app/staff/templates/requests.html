@@ -1,21 +1,21 @@
 {% extends "base.html" %}
 {% from "_labels.html" import residence, empty_value, metric_count %}
-{% block title %}확장 요청{% endblock %}
-{% block heading %}<h1 class="ptitle">확장 요청</h1><span class="count">목록 {{ rows|length }}건</span>{% endblock %}
+{% block title %}예약·신청{% endblock %}
+{% block heading %}<h1 class="ptitle">예약·신청</h1><span class="count">목록 {{ rows|length }}건</span>{% endblock %}
 {% block content %}
-  <dl class="metrics" aria-label="확장 요청 요약">
+  <dl class="metrics" aria-label="예약·신청 요약">
     {% for kind, label in kinds.items() %}
       <div class="metric"><dt>{{ label }}</dt>{{ metric_count(counts[kind]) }}</div>
     {% endfor %}
   </dl>
-  <nav class="chips request-kinds" aria-label="확장 요청 유형">
+  <nav class="chips request-kinds" aria-label="예약·신청 유형">
     <a class="chip" href="/staff/requests"{% if not selected_kind %} aria-current="page"{% endif %}>전체</a>
     {% for kind, label in kinds.items() %}
       <a class="chip" href="/staff/requests?kind={{ kind }}"{% if selected_kind == kind %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
   <div class="sheet">
-    <table class="requests" aria-label="확장 요청 목록">
+    <table class="requests" aria-label="예약·신청 목록">
       <thead><tr>{% for label in ["접수 시각", "세대", "유형", "요청 내용", "이용 일정", "문자"] %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
       <tbody>
         {% for item, home, detail in rows %}

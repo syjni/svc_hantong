@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.actions.deadline import KST
-from app.db.models import Complex, ExtensionRequest, Fee, Household, Ticket, VirtualDevice
+from app.db.models import CallTurn, Complex, ExtensionRequest, Fee, Household, Ticket, VirtualDevice
 from app.db.session import get_engine
 from app.dialog.korean import spoken_won
 from app.dialog.plate import parse_plate
@@ -63,6 +63,8 @@ def test_relative_dates_and_korean_clock():
     assert spoken_date("원하는 날짜는 모래예요.", NOW.date()) == date(2026, 12, 10)
     assert spoken_date("현관 모래를 치워 주세요.", NOW.date()) is None
     assert spoken_clock("오전 열한 시") == (11, 0, "오전")
+    assert spoken_clock("오전 열 한 시여, 제대로 좀 들어요") == (11, 0, "오전")
+    assert spoken_clock("오후 열 두 시") == (12, 0, "오후")
     assert spoken_clock("오후 두 시 반") == (14, 30, "오후")
 
 
@@ -96,6 +98,37 @@ def test_facility_correction_requires_new_confirmation(context):
     assert call.receive("네, 맞아요.").startswith("예약됐어요.")
     [saved] = requests(context, call)
     assert saved.resource == "study" and saved.scheduled_at.astimezone(KST) == datetime(2026, 12, 10, 14, tzinfo=KST)
+
+
+def test_clipped_gym_name_is_read_back_before_booking_and_preserved_in_transcript(context):
+    call = new_call(context)
+    assert "어느 시설" in call.receive("아, 예약 좀 해 달라고요.")
+    clipped = "스장을 예약하고 싶어요."
+    assert "예약할 날짜" in call.receive(clipped)
+    assert "몇 시" in call.receive("내일.")
+    assert "헬스장, 12월 9일 오전 10시" in call.receive("오전 열 시요. 빨리 좀.")
+    assert "오전 11시로 예약할까요" in call.receive("아니, 열 시 말고 오전 열 한 시여, 제대로 좀 들어요")
+    assert requests(context, call) == []
+    assert call.receive(Dtmf("1")).startswith("예약됐어요.")
+    [saved] = requests(context, call)
+    assert saved.resource == "gym"
+    assert saved.scheduled_at.astimezone(KST).hour == 11
+    with context[0]() as db:
+        text = db.scalar(select(CallTurn.text).where(
+            CallTurn.call_id == call.call_id, CallTurn.speaker == "resident", CallTurn.text == clipped,
+        ))
+        assert text == clipped
+
+
+@pytest.mark.parametrize("spoken", [
+    "테니스장을 예약하고 싶어요.",
+    "사장을 예약하고 싶어요.",
+])
+def test_facility_alias_does_not_match_unrelated_words(context, spoken):
+    call = new_call(context)
+    assert "어느 시설" in call.receive("예약해 주세요.")
+    assert "어느 시설" in call.receive(spoken)
+    assert not call.can_receive_dtmf and requests(context, call) == []
 
 
 def test_full_facility_offers_only_two_times_and_checks_again_at_save(context):

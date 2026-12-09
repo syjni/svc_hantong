@@ -14,12 +14,13 @@ from app.actions.deadline import KST, korean_datetime
 from app.actions.extensions import DEVICE_LABELS
 from app.db.models import ExtensionRequest, Facility, Fee, Household, Notice, Ticket, VirtualDevice
 from app.db.session import get_engine
-from app.web_ui import SHARED_TEMPLATES
+from app.web_ui import KINDS, SHARED_TEMPLATES, request_detail
 
 router = APIRouter(prefix="/home")
 templates = Jinja2Templates(directory=SHARED_TEMPLATES)
 templates.env.globals.update(
     when=korean_datetime,
+    request_detail=request_detail,
     statuses={"RECEIVED": "접수", "NEEDS_INFO": "확인 중", "SCHEDULED": "방문 예정", "DONE": "완료"},
     devices={**DEVICE_LABELS, "bedroom_light": "안방 불"},
 )
@@ -74,7 +75,7 @@ def bookings(home: Household):
         select(ExtensionRequest, Facility.name)
         .outerjoin(Facility, Facility.code == ExtensionRequest.resource)
         .where(ExtensionRequest.household_id == home.id,
-               ExtensionRequest.kind.in_(("reservation", "service", "vehicle")))
+               ExtensionRequest.kind.in_(KINDS))
         .order_by(ExtensionRequest.created_at.desc(), ExtensionRequest.id.desc())
     )
 

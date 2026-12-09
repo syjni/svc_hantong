@@ -296,7 +296,7 @@ class CallRuntime:
                 self._address_confirmation = private.text
             return InputDecision(Turn(private.message), text, log_state="PRIVACY", privacy_action=private.action)
         if risk and risk.action == RiskAction.NO_CONTACT and self.dialog.checking_water_near_electricity:
-            return InputDecision(self.dialog.accept_no_water_contact(), text)
+            return InputDecision(self.dialog.accept_no_water_contact(fixtures_present=risk.fixtures_present), text)
         if risk and risk.action == RiskAction.CLEARED:
             if risk.fixtures_present and self.dialog.checking_water_near_electricity:
                 return InputDecision(self.dialog.accept_no_water_contact(fixtures_present=True), text)

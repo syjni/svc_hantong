@@ -1,5 +1,5 @@
 body {
-  background: var(--g-page-top) no-repeat, var(--c-bg);
+  background: var(--c-bg);
   min-height: 100svh;
 }
 .wrap {
@@ -9,39 +9,6 @@ body {
 }
 .brand { font-size: var(--fs-lead); font-weight: var(--fw-heavy); gap: var(--s-2); }
 .brand__dot { background: var(--c-call); }
-.settings-trigger, .settings-close {
-  width: auto; min-height: 56px; gap: 6px; padding: 8px 12px;
-  background: var(--c-surface-sunk); border: 0;
-}
-.settings-close { width: 56px; padding: 0; }
-.settings-trigger:hover, .settings-close:hover { background: var(--c-sage-100); }
-dialog {
-  width: min(344px, 100% - 28px); max-height: calc(100dvh - 28px); padding: 0;
-  border: 1px solid var(--c-line-soft); border-radius: var(--r-card);
-  background: var(--c-surface); color: var(--c-ink); box-shadow: var(--shadow-1);
-  overflow: auto; overscroll-behavior: contain;
-}
-dialog::backdrop { background: rgb(29 31 28 / 25%); backdrop-filter: blur(5px); }
-html:has(dialog[open]) { overflow: hidden; }
-.settings-body { padding: 16px; font-weight: var(--fw-strong); }
-.settings-body header { margin-bottom: 16px; }
-.settings-body h2 { font-size: var(--fs-h3); }
-.fs-toggle {
-  display: grid; gap: 4px; padding: 4px; margin-top: 8px;
-  border: 0; background: var(--c-bg); border-radius: var(--r-md);
-}
-.settings-body .fs-toggle button {
-  display: grid; grid-template-columns: 30px 1fr 20px; gap: 8px;
-  min-height: 56px; padding: 8px 12px; text-align: start; border-radius: var(--r-sm);
-  font-size: var(--fs-body); font-weight: var(--fw-strong); line-height: 1.2;
-}
-.fs-toggle button span { text-align: center; font-size: 20px; }
-.fs-toggle button[data-fs="1"] span { font-size: 22.5px; }
-.fs-toggle button[data-fs="2"] span { font-size: 25px; }
-.fs-toggle button[aria-pressed="true"]::after {
-  content: ""; justify-self: center; width: 9px; height: 15px; margin-bottom: 4px;
-  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
-}
 .records { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); margin-top: var(--s-4); }
 
 /* The oversized second snap area lets the document scroll freely between cards. */
@@ -93,13 +60,6 @@ h1 { font-size: var(--fs-h2); }
   position: relative; aspect-ratio: 1; min-height: 0;
   height: min(33vh, 357px); height: min(33dvh, 357px); max-width: 100%;
 }
-.orb img { height: auto; filter: hue-rotate(145deg) saturate(.44) brightness(1.12) contrast(.98); }
-.orb::before, .orb::after {
-  content: ""; position: absolute; z-index: 1; top: 42%; width: 7%; height: 7.5%;
-  background: var(--c-ink); border-radius: 50%;
-}
-.orb::before { left: 35%; }
-.orb::after { right: 35%; }
 .btn--call { font-size: var(--fs-h3); min-height: 4.5rem; font-weight: var(--fw-heavy); box-shadow: var(--shadow-1); }
 .card { border: 0; border-radius: var(--r-card); box-shadow: var(--shadow-1); padding: var(--s-5); }
 h2 { font-size: var(--fs-lead); }

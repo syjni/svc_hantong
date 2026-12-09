@@ -1,14 +1,11 @@
-const settings = document.querySelector('#home-settings');
-document.querySelector('#open-settings').addEventListener('click', () => settings.showModal());
+import {enableOrbPlay} from '/call/static/orb-play.js';
 
-let pressedBackdrop = false;
-settings.addEventListener('pointerdown', event => {
-  pressedBackdrop = event.target === settings;
-});
-settings.addEventListener('click', event => {
-  if (pressedBackdrop && event.target === settings) settings.close();
-  pressedBackdrop = false;
-});
+const welcome = document.querySelector('.welcome');
+if (welcome) {
+  const orbButton = welcome.querySelector('.orb__button');
+  enableOrbPlay(orbButton, welcome);
+  orbButton.addEventListener('click', () => welcome.querySelector('.btn--call').click());
+}
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 document.querySelectorAll('.show-info, .show-phone').forEach(button => {

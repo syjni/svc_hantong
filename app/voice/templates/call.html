@@ -6,10 +6,12 @@
   <title>한통 전화</title>
   <link rel="stylesheet" href="{{ url_for('shared_static', path='tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('shared_static', path='app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='resident.css') }}">
   <link rel="stylesheet" href="{{ url_for('call_static', path='call.css') }}">
   <script defer src="{{ url_for('shared_static', path='ui.js') }}"></script>
   <script type="module" src="{{ url_for('call_static', path='call.js') }}"></script>
 </head>
+{% from "partials/resident-ui.html" import settings_button, settings_dialog, orb_button with context %}
 <body class="call">
   <a class="skip-link" href="#main">본문으로 이동</a>
   <div class="call__wrap">
@@ -18,7 +20,7 @@
         <span class="brand__dot" aria-hidden="true"></span><span class="brand__name">한통</span>
         {% if complex_name %}<span class="brand__sep" aria-hidden="true">·</span><span>{{ complex_name }}</span>{% endif %}
       </h1>
-      {% include "partials/fs-toggle.html" %}
+      {{ settings_button() }}
     </header>
 
     <main class="phone" id="main" data-active="false" data-phase="welcome" tabindex="-1">
@@ -28,11 +30,7 @@
       </header>
 
       <div class="orb" id="call-orb" data-mode="idle">
-        <button type="button" class="orb__button" aria-label="한통에게 전화 걸기">
-          <span class="face" aria-hidden="true">
-            <img class="orb__img" src="{{ url_for('call_static', path='assets/orb.webp') }}" alt="" width="900" height="900" draggable="false">
-          </span>
-        </button>
+        {{ orb_button("한통에게 전화 걸기") }}
         <span class="orb__alert" aria-hidden="true">⚠︎</span>
       </div>
       <div class="levels" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -112,5 +110,6 @@
       </details>
     </main>
   </div>
+  {{ settings_dialog() }}
 </body>
 </html>

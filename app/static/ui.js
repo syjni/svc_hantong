@@ -34,3 +34,15 @@ buttons.forEach(button => button.addEventListener('click', () => {
     history.replaceState(history.state, '', url);
   }
 }));
+
+const settingsDialog = document.querySelector('#call-settings');
+let pressedBackdrop = false;
+
+document.querySelector('#open-settings').addEventListener('click', () => settingsDialog.showModal());
+settingsDialog.addEventListener('pointerdown', event => {
+  pressedBackdrop = event.target === settingsDialog;
+});
+settingsDialog.addEventListener('click', event => {
+  if (pressedBackdrop && event.target === settingsDialog) settingsDialog.close();
+  pressedBackdrop = false;
+});

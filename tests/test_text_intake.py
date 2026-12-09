@@ -478,6 +478,8 @@ def test_undated_expression_and_unknown_hazard_can_be_confirmed(sessions):
     ("있는 것 같아요", "아니요.", False),
     ("있어요", "아니요, 물은 닿지 않아요.", False),
     ("있어요", "콘센트에 물은 안 닿는데 천장에서 새요.", False),
+    ("네, 전등이 가까이에 있어요.", "안 닿아.", False),
+    ("콘센트 옆에 있어.", "닿아.", True),
 ])
 def test_electrical_question_checks_contact_before_leak_intake_continues(sessions, nearby_answer, contact_answer, urgent):
     adapter = CountingAdapter()
@@ -506,6 +508,26 @@ def test_electrical_question_checks_contact_before_leak_intake_continues(session
         assert ticket.status == ("NEEDS_INFO" if urgent else "RECEIVED")
         if not urgent:
             assert ticket.hazard_nearby == "있음"
+
+
+@pytest.mark.parametrize("answer", [
+    "전등은 가까이 있는데 물은 닿지 않아요.",
+    "아 좀, 콘센트 가까이 있는데 물은 안 닿아. 빨리 좀.",
+    "야 콘센트 가까이 있는데 물은 안 닿아.",
+])
+def test_nearby_fixture_and_no_contact_continue_to_readback(sessions, answer):
+    runtime = new_call(sessions)
+    runtime.start()
+    runtime.receive(DEMO_UTTERANCES[0])
+    assert "가까이에 전등이나 콘센트" in runtime.receive(DEMO_UTTERANCES[1])
+    response = runtime.receive(answer)
+    assert "근처에 전등이나 콘센트가 있다고 하셨어요." in response
+    assert runtime.can_receive_dtmf and runtime.take_handoff() is None and runtime.saved is None
+    runtime.receive("네, 맞아요.")
+    runtime.finish()
+    with sessions() as db:
+        ticket = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
+        assert ticket.status == "RECEIVED" and not ticket.urgent and ticket.hazard_nearby == "있음"
 
 
 @pytest.mark.parametrize(("reply", "urgent"), [

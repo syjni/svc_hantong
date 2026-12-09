@@ -18,6 +18,7 @@ from app.safety.config import compact
 from app.safety.privacy import privacy_rules
 
 FACILITIES = {"헬스장": "gym", "체력단련실": "gym", "독서실": "study", "게스트하우스": "guest"}
+CLIPPED_GYM = re.compile(r"(?<![가-힣])스장(?:으로(?:요)?|이(?:에요|요)?|을|은|에|요)?(?![가-힣])")
 RESERVATION_INTAKE = "RESERVATION_INTAKE"
 RESERVATION_CONFIRM = "RESERVATION_CONFIRM"
 RESERVATION_CHOICE = "RESERVATION_CHOICE"
@@ -319,6 +320,8 @@ class ExtensionFlow:
     def _extract(self, text: str, now: datetime) -> bool:
         text = re.split(r"말고|아니라", text)[-1]
         resource, day, clock = facility_code(text), spoken_date(text, now.astimezone(KST).date()), spoken_clock(text)
+        if resource is None and CLIPPED_GYM.search(text):
+            resource = FACILITIES["헬스장"]
         period = PERIOD.search(text)
         if resource:
             self.resource = resource

@@ -1,5 +1,3 @@
-import re
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 
@@ -7,20 +5,9 @@ from app.db.models import ExtensionRequest, Facility, Household
 from app.staff.auth import csrf_token, require_staff
 from app.staff.presentation import render
 from app.staff.tickets import StaffDB
-from app.web_ui import demo_complex_name
+from app.web_ui import KINDS, demo_complex_name, request_detail
 
 router = APIRouter(prefix="/staff", dependencies=[Depends(require_staff)])
-KINDS = {"reservation": "예약", "service": "생활 서비스", "vehicle": "차량"}
-
-
-def request_detail(item: ExtensionRequest) -> str | None:
-    if item.kind != "service" or not item.detail:
-        return item.detail
-    detail = item.detail.rstrip()
-    phrase = detail.rstrip(".!?…")
-    if phrase.endswith(("필요", "중요", "수요", "주요", "개요", "해요", "세요", "아요", "어요", "예요", "에요")):
-        return detail
-    return re.sub(r"\s*요(?=[.!?…]*$)", "", detail)
 
 
 @router.get("/requests")

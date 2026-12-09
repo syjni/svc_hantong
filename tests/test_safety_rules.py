@@ -190,6 +190,16 @@ def test_leak_fixtures_answer_requires_confirmation_of_water_contact(nearby_answ
     assert gate.pending is None
 
 
+@pytest.mark.parametrize(("spoken", "action", "kind"), [
+    ("전등은 가까이 있는데 물이 닿아요.", RiskAction.HANDOFF, "water_electric"),
+    ("전등은 가까이 있는데 물은 안 닿아요. 콘센트에 물이 들어갔어요.", RiskAction.HANDOFF, "water_electric"),
+    ("전등은 가까이 있는데 물은 안 닿아요. 차단기에서 불꽃이 튀어요.", RiskAction.HANDOFF, "electric"),
+])
+def test_nearby_fixture_does_not_suppress_separate_hazard_reports(spoken, action, kind):
+    risk = HazardGate().inspect(spoken, checking_water_near_electricity=True)
+    assert (risk.action, risk.rule.id) == (action, kind)
+
+
 @pytest.mark.parametrize("utterance", [
     "가스 냄새는 안 나는데 보일러에서 소리가 나요.",
     "연기는 아니고 선풍기에서 소리가 나요.",

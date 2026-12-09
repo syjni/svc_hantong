@@ -4,6 +4,7 @@ import logging
 import wave
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from time import perf_counter
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -283,35 +284,42 @@ class BrowserChannel:
             "llmCalled": self.runtime.dialog.llm_called if dialog_ms is not None else None,
             **(presentation or {}),
         })
-        if (
-            not slow and not sent_wait and not self.readback_turn and dialog_ms is not None and parts[0][1] is None
-            and self.runtime.dialog.state not in {DialogState.SAFETY, DialogState.HANDOFF, DialogState.CLOSING}
-            and (filler := self.cached.get(FILLER)) is not None
-        ):
-            self._chunk(filler, filler=True)
-        start = perf_counter()
-        first_byte_ms = None
-        if self.readback_turn:
-            self.readback_turn = False
-            opening, cached = parts.pop(0)
-            audio = self._readback_opening_audio(opening, cached)
-            filler = None if sent_wait else self.cached.get(FILLER)
-            offset = None
-            if filler is not None:
-                audio, offset = join_wavs(filler, audio)
-            first_byte_ms = round((perf_counter() - start) * 1000)
-            self._chunk(audio, filler=False, content_offset=offset)
-        for sentence, cached in parts:
-            if slow:
-                audio = self.tts.synthesize(sentence, speed=SLOW_TTS_SPEED)
-            else:
-                audio = cached if cached is not None else self.tts.synthesize(sentence)
-            if first_byte_ms is None:
-                first_byte_ms = round((perf_counter() - start) * 1000)
-            self._chunk(audio, filler=False)
-        self._send_json({"type": "done", "id": self.reply_id, "ttsMs": first_byte_ms})
-        ack = from_thread.run(self._ack)
-        if not isinstance(ack, dict) or ack.get("type") != "played" or ack.get("id") != self.reply_id:
+        # Only the acknowledgement reader receives from the socket during playback.
+        # Input for the next turn stays behind its interrupt/played message.
+        playback_finished = Event()
+        acknowledgement = from_thread.run_sync(self._start_ack, playback_finished)
+        readback, self.readback_turn = self.readback_turn, False
+        try:
+            if (
+                not slow and not sent_wait and not readback and dialog_ms is not None and parts[0][1] is None
+                and self.runtime.dialog.state not in {DialogState.SAFETY, DialogState.HANDOFF, DialogState.CLOSING}
+                and (filler := self.cached.get(FILLER)) is not None
+            ):
+                self._chunk(filler, filler=True, acknowledgement=acknowledgement)
+            start = perf_counter()
+            first_byte_ms = None
+            for index, (sentence, cached) in enumerate(parts):
+                if playback_finished.is_set():
+                    break
+                offset = None
+                if index == 0 and readback:
+                    audio = self._readback_opening_audio(sentence, cached)
+                    filler = None if sent_wait else self.cached.get(FILLER)
+                    if filler is not None:
+                        audio, offset = join_wavs(filler, audio)
+                elif slow:
+                    audio = self.tts.synthesize(sentence, speed=SLOW_TTS_SPEED)
+                else:
+                    audio = cached if cached is not None else self.tts.synthesize(sentence)
+                ready_ms = round((perf_counter() - start) * 1000)
+                if not self._chunk(audio, filler=False, content_offset=offset, acknowledgement=acknowledgement):
+                    break
+                if first_byte_ms is None:
+                    first_byte_ms = ready_ms
+            ack = from_thread.run(self._complete_playback, acknowledgement, first_byte_ms)
+        finally:
+            from_thread.run(self._close_ack, acknowledgement)
+        if ack.get("type") not in {"played", "interrupt"} or ack.get("id") != self.reply_id:
             raise ValueError("재생 확인을 받지 못했어요.")
         if dialog_ms is not None:
             with self.runtime.sessions.begin() as db:
@@ -322,6 +330,22 @@ class BrowserChannel:
                     response_latency_ms=measured_ms(ack, "latencyMs"),
                     response_content_ms=measured_ms(ack, "contentMs"), endpointing_ms=self.endpoint_ms,
                 ))
+
+    def _start_ack(self, playback_finished: Event) -> asyncio.Task:
+        acknowledgement = asyncio.create_task(self._ack())
+        acknowledgement.add_done_callback(lambda _: playback_finished.set())
+        return acknowledgement
+
+    async def _complete_playback(self, acknowledgement: asyncio.Task, first_byte_ms: int | None) -> dict:
+        if acknowledgement.done():
+            acknowledgement.result()
+        await self.socket.send_json({"type": "done", "id": self.reply_id, "ttsMs": first_byte_ms})
+        return await acknowledgement
+
+    @staticmethod
+    async def _close_ack(acknowledgement: asyncio.Task) -> None:
+        acknowledgement.cancel()
+        await asyncio.gather(acknowledgement, return_exceptions=True)
 
     async def _ack(self) -> dict:
         async with asyncio.timeout(120):
@@ -334,13 +358,20 @@ class BrowserChannel:
 
     def _chunk(
         self, wav: bytes, *, filler: bool, content_offset: float | None = None,
-        filler_text: str | None = None, reply_id: int | None = None,
-    ) -> None:
-        self._send_json({
+        filler_text: str | None = None, reply_id: int | None = None, acknowledgement: asyncio.Task | None = None,
+    ) -> bool:
+        message = {
             "type": "chunk", "id": reply_id if reply_id is not None else self.reply_id, "filler": filler,
             "contentOffset": content_offset, "fillerText": filler_text,
-        })
-        from_thread.run(self.socket.send_bytes, wav)
+        }
+        return from_thread.run(self._send_chunk, message, wav, acknowledgement)
+
+    async def _send_chunk(self, message: dict, wav: bytes, acknowledgement: asyncio.Task | None) -> bool:
+        if acknowledgement is not None and acknowledgement.done():
+            return False
+        await self.socket.send_json(message)
+        await self.socket.send_bytes(wav)
+        return True
 
     def handoff(self, event: HandoffEvent) -> None:
         self._send_json({"type": "handoff", "target": event.target})
