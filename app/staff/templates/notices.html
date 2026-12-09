@@ -3,6 +3,7 @@
 {% block scripts %}<script type="module" src="{{ url_for('staff_static', path='notices.js') }}"></script>{% endblock %}
 {% block heading %}
   <h1 class="ptitle">공지 관리</h1>
+  <a class="notice-jump pbtn pbtn--line" href="#notice-form">{{ "수정 폼으로" if editing else "공지 작성" }} ↓</a>
 {% endblock %}
 {% macro notice_item(notice) %}
   {% set variant, label = {"live": ("ok", "게시 중"), "upcoming": ("ext", "게시 예정"), "expired": ("done", "게시 종료"), "private": ("neutral", "비공개")}[states[notice.id]] %}
