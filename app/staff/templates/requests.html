@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% from "_labels.html" import residence %}
+{% from "_labels.html" import residence, empty_value, metric_count %}
 {% block title %}확장 요청{% endblock %}
 {% block heading %}<h1 class="ptitle">확장 요청</h1><span class="count">목록 {{ rows|length }}건</span>{% endblock %}
 {% block content %}
   <dl class="metrics" aria-label="확장 요청 요약">
     {% for kind, label in kinds.items() %}
-      <div class="metric"><dt>{{ label }}</dt><dd class="metric__value">{{ counts[kind] }}<small>건</small></dd></div>
+      <div class="metric"><dt>{{ label }}</dt>{{ metric_count(counts[kind]) }}</div>
     {% endfor %}
   </dl>
   <nav class="chips request-kinds" aria-label="확장 요청 유형">
@@ -25,7 +25,7 @@
             <td>{{ facilities.get(item.resource, item.resource) }}{% if detail %} · {{ detail }}{% endif %}</td>
             <td>{{ item.scheduled_at|local_time if item.kind == 'reservation' else item.scheduled_at|local_time('%Y.%m.%d') }}</td>
             <td>{% if item.sms_status %}<details class="fold"><summary>보낸 문자 · {{ sms_statuses[item.sms_status] }}</summary>
-              <p class="fold__body preserve-lines">{{ item.sms_body }}</p></details>{% else %}—{% endif %}</td>
+              <p class="fold__body preserve-lines">{{ item.sms_body }}</p></details>{% else %}{{ empty_value() }}{% endif %}</td>
           </tr>
         {% else %}<tr><td colspan="6" class="empty">표시할 요청이 없어요.</td></tr>{% endfor %}
       </tbody>

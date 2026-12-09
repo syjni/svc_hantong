@@ -1,11 +1,14 @@
 from datetime import date, datetime, timedelta
+from functools import cache
 from pathlib import Path
 
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from app.actions.deadline import KST, korean_datetime
+from app.db.models import Household, Ticket
 from app.web_ui import SHARED_TEMPLATES
+from seed import csv_data
 
 STAFF_DIRECTORY = Path(__file__).parent
 templates = Jinja2Templates(directory=[STAFF_DIRECTORY / "templates", SHARED_TEMPLATES])
@@ -65,8 +68,26 @@ def hazard_utterance(summary: str | None) -> str | None:
     )
 
 
+@cache
+def _demo_assignees() -> dict[tuple[str, str, str], str]:
+    path = Path(csv_data.__file__).with_name("data") / "tickets.csv"
+    return {
+        (row.required("ticket_no"), row.required("building"), row.required("unit")): name
+        for row in csv_data.read_csv(path, csv_data.KIT_FIELDS["tickets"])
+        if (name := row.values.get("assignee", "").strip())
+    }
+
+
+def demo_assignee(ticket: Ticket, home: Household | None) -> str:
+    if ticket.call_id is not None or home is None:
+        return ""
+    return _demo_assignees().get((ticket.ticket_no, home.building, home.unit), "")
+
+
 templates.env.filters["local_time"] = local_time
-templates.env.globals.update(statuses=STATUSES, hazards=HAZARDS, slot_names=SLOT_NAMES, sms_statuses=SMS_STATUSES)
+templates.env.globals.update(
+    statuses=STATUSES, hazards=HAZARDS, slot_names=SLOT_NAMES, sms_statuses=SMS_STATUSES, demo_assignee=demo_assignee,
+)
 
 
 def render(request: Request, name: str, *, status: int = 200, **context):

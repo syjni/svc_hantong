@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.actions.deadline import due_date
 from app.db.models import Ticket
+from app.safety.hazards import hazard_rules
 from seed.csv_data import CSVRow
 from seed.make_complex import ticket_household
 
@@ -31,6 +32,10 @@ def make_tickets(
         needs_site_check = row.values["needs_site_check"].strip().lower()
         if needs_site_check not in {"", "true", "false"}:
             raise row.error("needs_site_check must be true or false")
+        hazard_type = row.values.get("hazard_type", "").strip() or None
+        if hazard_type and not any(rule.id == hazard_type for rule in hazard_rules()):
+            raise row.error("invalid hazard_type")
+        updated_at = row.timestamp("updated_at") if "updated_at" in row.values else None
 
         values.append(
             {
@@ -45,10 +50,12 @@ def make_tickets(
                     if name.strip()
                 ],
                 "status": status,
+                "urgent": hazard_type is not None,
+                "hazard_type": hazard_type,
                 "received_at": received_at,
                 "due_date": due_date(received_at),
                 "visit_at": row.timestamp("visit_at"),
-                "updated_at": received_at,
+                "updated_at": updated_at or received_at,
             }
         )
     if not values:

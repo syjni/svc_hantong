@@ -123,7 +123,7 @@
 .phone:has(.confirm-card:not([hidden])) .levels { display: none; }
 .phone:has(.call-receipt:not([hidden])) .orb:not([data-mode="urgent"]) { width: 68px; }
 .caption-empty { text-align: center; text-wrap: balance; }
-.caption-empty p:first-child { font-size: clamp(26px, 1.85rem, 36px); letter-spacing: -.045em; font-weight: 700; line-height: 1.35; }
+.caption-empty p:first-child { font-size: clamp(26px, 1.85rem, 36px); letter-spacing: -.02em; font-weight: 700; line-height: 1.35; }
 .caption-empty p + p { margin-top: 10px; font-size: var(--fs-body); color: var(--c-ink-2); line-height: 1.45; }
 .captions { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
 .speech-bubble {
