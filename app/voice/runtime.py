@@ -21,13 +21,15 @@ from app.dialog.address import without_addresses
 from app.dialog.endpoint import unfinished_utterance
 from app.dialog.repeat import asks_to_repeat, repeat_prompt
 from app.dialog.state_machine import CONFIRMED, END, REJECTED, Dialog, SaveRequest, Turn, handoff_target
-from app.dialog.templates import ASK_FURTHER_HELP, FURTHER_HELP, receipt_confirmation
+from app.dialog.templates import (
+    ASK_FURTHER_HELP, FURTHER_HELP, URGENT_AGENT_HANDOFF_RECORDED, URGENT_HANDOFF_RECORDED, receipt_confirmation,
+)
 from app.llm.contracts import AdapterError, DialogState
 from app.llm.rules import normalize_leak_transcript
 from app.safety.hazards import WATER_CONTACT, HazardGate, HazardRule, RiskAction, RiskDecision, inspect_risk
 from app.safety.privacy import PrivacyAction, PrivacyDecision, inspect_privacy, privacy_rules
 from app.settings import get_notice_stale_hours
-from app.voice.channels import CallChannel, Dtmf
+from app.voice.channels import CallChannel, CallInput, Dtmf, RecognitionFailure
 from app.voice.extensions import UNVERIFIED, VISIT_DATE_STATEMENT, ExtensionFlow, is_vehicle_request
 
 DECLINED_OFFER = REJECTED | {"괜찮아요", "아니 괜찮아요", "아니요 괜찮아요", "아뇨 괜찮아요", "연결 안 해도 돼요"}
@@ -88,6 +90,7 @@ class CallRuntime:
         self._last_prompt = ""
         self._last_prompt_safety = False
         self._repeat_count = 0
+        self._recognition_failures = 0
         self._handoff_event: HandoffEvent | None = None
 
     @property
@@ -137,10 +140,12 @@ class CallRuntime:
             and self._recent_confirmation is None and self._lookup_offer is None and not self._office_offered
         )
 
-    def receive(self, raw: str | Dtmf, on_decision: Callable[[InputDecision], None] | None = None) -> str:
+    def receive(self, raw: CallInput, on_decision: Callable[[InputDecision], None] | None = None) -> str:
         if self.closed:
             return ""
-        if isinstance(raw, Dtmf):
+        if isinstance(raw, RecognitionFailure):
+            planned = self._recognition_failure()
+        elif isinstance(raw, Dtmf):
             if not self.can_receive_dtmf or raw.digit not in CONFIRMATION_DIGITS:
                 return ""
             planned = self.decide(CONFIRMATION_DIGITS[raw.digit])
@@ -150,6 +155,8 @@ class CallRuntime:
             planned = self.decide(raw)
         if planned is None:
             return ""
+        if not isinstance(raw, RecognitionFailure):
+            self._recognition_failures = 0
         if on_decision:
             on_decision(planned)
         reply = self._apply(
@@ -164,6 +171,19 @@ class CallRuntime:
             self._repeat_count = 0
         self.dialog.history.append((planned.text, reply))
         return reply
+
+    def _recognition_failure(self) -> InputDecision | None:
+        text = "[인식 실패]"
+        self.dialog.llm_called = False
+        self._recognition_failures += 1
+        if not self.dialog.phone_handoffs or self._recognition_failures < 2:
+            prompt = self._last_prompt or "다시 말씀해 주세요."
+            return InputDecision(Turn(f"잘 못 들었어요. {prompt}"), text, log_state="STT_RETRY", repeat=True)
+        if pending := self.hazards.pending:
+            return self._guard(RiskDecision(RiskAction.HANDOFF, pending.rule), PrivacyDecision(text), text)
+        if self.dialog.state in {DialogState.AS_INTAKE, DialogState.AS_CONFIRM}:
+            return InputDecision(self.dialog.handoff("retry_exceeded"), text)
+        return InputDecision(Turn(direct_handoff="agent", direct_handoff_reason="retry_exceeded"), text)
 
     def should_wait_for_speech(self, text: str) -> bool:
         if not unfinished_utterance(text) or handoff_target(text):
@@ -295,8 +315,9 @@ class CallRuntime:
             if private.action == PrivacyAction.ADDRESS_MISMATCH:
                 self._address_confirmation = private.text
             return InputDecision(Turn(private.message), text, log_state="PRIVACY", privacy_action=private.action)
-        if risk and risk.action == RiskAction.NO_CONTACT and self.dialog.checking_water_near_electricity:
-            return InputDecision(self.dialog.accept_no_water_contact(fixtures_present=risk.fixtures_present), text)
+        if risk and risk.action == RiskAction.NO_CONTACT:
+            if self.dialog.checking_water_near_electricity or self.dialog.can_confirm:
+                return InputDecision(self.dialog.accept_no_water_contact(fixtures_present=risk.fixtures_present), text)
         if risk and risk.action == RiskAction.CLEARED:
             if risk.fixtures_present and self.dialog.checking_water_near_electricity:
                 return InputDecision(self.dialog.accept_no_water_contact(fixtures_present=True), text)
@@ -308,8 +329,9 @@ class CallRuntime:
         if not self.closed:
             turn = self.dialog.finish()
             if self.hazards.pending is not None:
+                target = "agent" if self.dialog.phone_handoffs else "office"
                 self._apply(
-                    Turn(save=SaveRequest(agreed=False, handoff_reason="hazard", target="office")),
+                    Turn(save=SaveRequest(agreed=False, handoff_reason="hazard", target=target)),
                     hazard=self.hazards.pending.rule,
                     hazard_utterance=self._deferred.text if self._deferred is not None else None,
                 )
@@ -368,13 +390,17 @@ class CallRuntime:
             except SQLAlchemyError:
                 self._ticket_cache = None
 
-    def _lookup(self, db: Session, call: Call, kind: LookupKind, text: str, *, ticket_id: int | None) -> str:
+    def _lookup(
+        self, db: Session, call: Call, kind: LookupKind, text: str, *, ticket_id: int | None,
+    ) -> tuple[str, dict[str, str | None] | None]:
         now = self.now()
         if kind == "recent":
             ticket = latest_ticket(db, call.household_id) if call.household_id is not None else None
             self._recent_confirmation = ticket.id if ticket is not None else None
-            return f"지난번 {ticket_title(ticket)} 건 말씀이세요?" if ticket is not None else RECENT_NOT_FOUND
+            reply = f"지난번 {ticket_title(ticket)} 건 말씀이세요?" if ticket is not None else RECENT_NOT_FOUND
+            return reply, None
         if kind == "status":
+            ticket = None
             if call.household_id is None:
                 reply, target = privacy_rules().messages.unverified, "office"
             elif ticket_id is not None:
@@ -383,15 +409,21 @@ class CallRuntime:
             else:
                 if self._ticket_cache is None or now - self._ticket_cache[0] >= timedelta(seconds=30):
                     self._ticket_cache = now, find_tickets(db, call.household_id)
-                reply, target = ticket_reply(requested_ticket(self._ticket_cache[1], text))
+                ticket = requested_ticket(self._ticket_cache[1], text)
+                reply, target = ticket_reply(ticket)
+            fields = {"ticket_no": ticket.ticket_no if ticket is not None else None}
         else:
             home = db.get(Household, call.household_id) if call.household_id is not None else None
             topic = notice_topic(text)
             notice = latest_notice(db, home.complex_id, home.building, topic, now) if home and home.complex_id else None
             reply, target = notice_reply(notice, now, get_notice_stale_hours(), topic=topic)
+            fields = {
+                "topic": notice.topic if notice is not None else topic,
+                "building": home.building if home is not None else None,
+            }
         call.outcome = call.outcome or kind
         self._lookup_offer = (kind, target) if target else None
-        return reply
+        return reply, fields
 
     def _apply(
         self, turn: Turn, resident_text: str | None = None, *, log_state: str | None = None,
@@ -409,6 +441,7 @@ class CallRuntime:
         receipt_number = None
         handoff_target = None
         handoff_reason = None
+        lookup_fields = None
         extension_saved = False
         hazard_type = hazard.id if hazard is not None else None
         try:
@@ -428,7 +461,7 @@ class CallRuntime:
                         reply = UNVERIFIED
                 if turn.lookup is not None:
                     log_state = f"{turn.lookup.upper()}_LOOKUP"
-                    reply = self._lookup(
+                    reply, lookup_fields = self._lookup(
                         db, call, turn.lookup, lookup_text or resident_text or "", ticket_id=turn.lookup_ticket_id,
                     )
                 if turn.direct_handoff is not None or turn.lookup_handoff is not None:
@@ -436,11 +469,11 @@ class CallRuntime:
                         kind, handoff_target = turn.lookup_handoff
                         handoff_reason = f"{kind}_lookup"
                     else:
-                        handoff_target, handoff_reason = turn.direct_handoff, "user_request"
+                        handoff_target, handoff_reason = turn.direct_handoff, turn.direct_handoff_reason
                     self.dialog.state = DialogState.HANDOFF
                     if record_handoff(call, handoff_reason, handoff_target, self.dialog.slots, self.verified_home):
-                        reply = ("지금 관리사무소로 연결해 드릴게요." if handoff_target == "office"
-                                 else "지금 상담원께 연결해 드릴게요.")
+                        target = "관리사무소로" if handoff_target == "office" else "상담원께"
+                        reply = f"{reply} 지금 {target} 연결해 드릴게요.".strip()
                     else:
                         handoff_target = handoff_reason = None
                         reply = "이미 위험 상황에 대한 연결 요청을 남겼어요."
@@ -465,7 +498,8 @@ class CallRuntime:
                         if turn.save.target:
                             self.dialog.state = DialogState.HANDOFF
                             if hazard is not None:
-                                handoff = "지금 관리사무소로 연결해 드릴게요."
+                                handoff = (URGENT_AGENT_HANDOFF_RECORDED if turn.save.target == "agent"
+                                           else URGENT_HANDOFF_RECORDED)
                             elif turn.save.handoff_reason == "user_request" and handoff_target:
                                 target = "관리사무소로" if handoff_target == "office" else "상담원께"
                                 handoff = f"지금 {target} 연결해 드릴게요. 말씀하신 내용은 남겼어요."
@@ -501,6 +535,8 @@ class CallRuntime:
                         CallTurn(
                             call_id=call.id, seq=seq, speaker="hantong", text=reply,
                             state=log_state or self.dialog.state, llm_called=self.dialog.llm_called if resident_text else None,
+                            tool_name=log_state.lower() if lookup_fields is not None else None,
+                            tool_payload=lookup_fields,
                         )
                     )
                 if handoff_target and handoff_reason:
@@ -522,6 +558,11 @@ class CallRuntime:
             elif turn.save.target:
                 self.dialog.state = DialogState.HANDOFF
                 reply = f"{turn.text} 인계 요청을 남기지 못했어요.".strip()
+            elif self.dialog.phone_handoffs and not closing:
+                return self._apply(
+                    Turn("접수를 저장하지 못했어요.", direct_handoff="agent", direct_handoff_reason="save_failed"),
+                    resident_text,
+                )
             else:
                 reply = "접수가 잘 안 됐어요. 다시 말씀해 주세요."
             saved = None

@@ -8,7 +8,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import korean_datetime
-from app.db.models import Complex, Household, Notice, NoticeSMS, SMSLog, Ticket
+from app.actions.handoff import MOCK_PHONE_PREFIX
+from app.db.models import Call, Complex, Household, Notice, NoticeSMS, SMSLog, Ticket
 from app.dialog.templates import ticket_serial
 from app.sms.channels import MockSmsChannel, SmsResult, build_sms_channel
 
@@ -92,11 +93,14 @@ def send_queued_sms(db: Session, sms_id: int) -> str | None:
         with db.begin():
             message = db.execute(update(SMSLog).where(
                 SMSLog.id == sms_id, SMSLog.status == "PENDING",
-            ).values(status="SUBMITTING").returning(SMSLog.to_number, SMSLog.body)).one_or_none()
-        if message is None:
-            return None
+            ).values(status="SUBMITTING").returning(SMSLog.to_number, SMSLog.body, SMSLog.ticket_id)).one_or_none()
+            if message is None:
+                return None
+            origin = db.scalar(select(Call.provider_call_id)
+                               .join(Ticket, Ticket.call_id == Call.id).where(Ticket.id == message.ticket_id))
         try:
-            result = build_sms_channel().send(message.to_number, message.body)
+            channel = MockSmsChannel() if (origin or "").startswith(MOCK_PHONE_PREFIX) else build_sms_channel()
+            result = channel.send(message.to_number, message.body)
         except ValueError:
             result = SmsResult("FAILED")
         with db.begin():

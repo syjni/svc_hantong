@@ -79,6 +79,8 @@ def make_complex(
             household.mobile_phone = contact_phones[address]
         elif not household.mobile_phone or household.mobile_phone in phone_addresses:
             household.mobile_phone = next(available)
+        if address == ("101", "1203") and not household.home_phone:
+            household.home_phone = "02-0000-1203"
 
     session.flush()
     return complex_.id, {address: household.id for address, household in households.items()}

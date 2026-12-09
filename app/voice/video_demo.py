@@ -33,7 +33,7 @@ INTAKE = (
     "아니요, 욕실 말고 주방이에요.",
     "네, 맞아요.",
 )
-CALLBACK = ("주방 누수 건 기사님은 언제 오세요?",)
+CALLBACK = ("주방 천장 누수 건 기사님은 언제 오세요?",)
 
 
 class DemoError(RuntimeError):
@@ -158,8 +158,8 @@ async def run_demo(visit: datetime, password: str) -> None:
             line.startswith(receipt_confirmation(ticket.ticket_no, ticket.due_date).split(" 문자로도")[0])
             for line in responses
         )]
-        if len(candidates) != 1 or candidates[0].location != "주방":
-            raise DemoError("주방 정정을 반영한 이번 신규 접수를 찾지 못했어요.")
+        if len(candidates) != 1 or candidates[0].location != "주방 천장":
+            raise DemoError("주방 천장으로 정정한 신규 접수를 찾지 못했어요.")
         ticket_id = candidates[0].id
         print(f"[DB] {candidates[0].ticket_no} RECEIVED")
 
@@ -177,7 +177,7 @@ async def run_demo(visit: datetime, password: str) -> None:
 
     print("\n5. 재전화로 방문 일정 조회")
     callback = await browser_call(CALLBACK, audio)
-    if not any(f"주방 누수 건은 {korean_datetime(visit)}에 방문 예정이에요." in line for line in callback):
+    if not any(f"주방 천장 누수 건은 {korean_datetime(visit)}에 방문 예정이에요." in line for line in callback):
         raise DemoError("재전화 안내가 저장한 방문 일정과 일치하지 않아요.")
     print("\n영상용 데모 완료")
 

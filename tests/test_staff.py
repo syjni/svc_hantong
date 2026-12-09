@@ -6,14 +6,21 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
-from app.actions.deadline import KST
+from app.actions.deadline import KST, korean_datetime
+from app.actions.handoff import MOCK_PHONE_PREFIX, record_mock_transfer
 from app.db.models import Call, CallTurn, Complex, Household, Notice, NoticeSMS, SMSLog, Ticket
 from app.db.session import get_engine
+from app.dialog.state_machine import Dialog
+from app.llm.rules import RuleAdapter
 from app.main import app
 from app.staff.tickets import staff_db
+from app.voice.channels import MockPhoneChannel
+from app.voice.runtime import CallRuntime, run_call
+from app.voice.text_simulator import DEMO_UTTERANCES
 
 pytestmark = pytest.mark.skipif(
     "DATABASE_URL" not in os.environ, reason="requires PostgreSQL with migrated tables",
@@ -60,6 +67,220 @@ def make_ticket(db, status, **fields):
     db.add(ticket)
     db.flush()
     return ticket
+
+
+def mock_phone_call(sessions, *utterances, number="010-0000-1203", outcome="completed", now=None):
+    clock = {"now": lambda: now} if now is not None else {}
+    runtime = CallRuntime(sessions, Dialog(RuleAdapter(), phone_handoffs=True), f"{MOCK_PHONE_PREFIX}{uuid4()}",
+                          from_number=number, **clock)
+    lines, events = [], []
+    turns = iter(utterances)
+
+    class RecordingPhone(MockPhoneChannel):
+        def handoff(self, event):
+            with sessions() as db:
+                assert db.get(CallTurn, event.id).tool_name == "handoff"
+            assert "연결" in lines[-1] or "요청을 남겼어요" in lines[-1]
+            events.append(event)
+            super().handoff(event)
+
+    run_call(RecordingPhone(lambda: next(turns, None), sessions, outcome, lines.append), runtime)
+    return runtime, "\n".join(lines), events
+
+
+def test_staff_notice_end_time_edit_is_read_on_next_call(sessions):
+    now = datetime.now(KST)
+    start = (now + timedelta(days=2)).replace(hour=9, minute=0, second=0, microsecond=0)
+    end = start.replace(hour=16)
+    changed_end = end.replace(hour=17)
+
+    async def scenario():
+        async with client() as http:
+            await signin(http)
+            page = await http.get("/staff/notices")
+            form = {"csrf": csrf(page), "title": "시연 종료 시각", "body": "설비 점검을 합니다.",
+                    "topic": "공사", "building": "101", "is_active": "true",
+                    "starts_at": start.strftime("%Y-%m-%dT%H:%M"), "ends_at": end.strftime("%Y-%m-%dT%H:%M")}
+            created = await http.post("/staff/notices", data=form, follow_redirects=True)
+            assert created.status_code == 200
+            with sessions() as db:
+                notice = db.scalars(select(Notice).where(Notice.title == form["title"])).one()
+                notice_id = notice.id
+            _, before, _ = mock_phone_call(sessions, "공사 공지 알려 주세요.")
+            assert f"{korean_datetime(end)}까지 진행해요" in before
+            edited = await http.post(f"/staff/notices/{notice_id}", data={
+                **form, "csrf": csrf(created), "ends_at": changed_end.strftime("%Y-%m-%dT%H:%M"),
+            })
+            assert edited.status_code == 303
+            _, after, _ = mock_phone_call(sessions, "공사 공지 알려 주세요.", number="02-0000-1203")
+            assert f"{korean_datetime(changed_end)}까지 진행해요" in after and korean_datetime(end) not in after
+            _, expired, _ = mock_phone_call(sessions, "공사 공지 알려 주세요.", now=changed_end)
+            assert form["body"] not in expired
+
+    asyncio.run(scenario())
+
+
+def test_unregistered_mock_handoff_visible_without_call_access(sessions):
+    number = "02-0000-0002"
+    runtime, reply, _ = mock_phone_call(sessions, "부엌에서 연기가 나요. 101동 7531호예요.",
+                                       number=number, outcome="no-answer")
+    assert runtime.household_id is None and "연락 요청을 남겼어요" in reply
+    with sessions() as db:
+        db.execute(text("SET LOCAL ROLE ht_staff"))
+        assert db.get(Call, runtime.call_id) is None
+        item = db.execute(text("SELECT * FROM staff_unverified_handoff WHERE id = :id"),
+                          {"id": runtime.call_id}).mappings().one()
+        assert item["transfer_result"] == "no-answer" and "위험 표현" in item["summary"]
+        assert "7531" not in item["summary"] and "from_number" not in item and "household_id" not in item
+    for role in ("ht_home", "ht_voice"):
+        with sessions() as db:
+            db.execute(text(f"SET LOCAL ROLE {role}"))
+            with pytest.raises(ProgrammingError) as error:
+                db.execute(text("SELECT * FROM staff_unverified_handoff"))
+            assert error.value.orig.sqlstate == "42501"
+
+    async def scenario():
+        async with client() as http:
+            await signin(http)
+            page = await http.get("/staff/tickets")
+            row = re.search(rf'data-handoff-call="{runtime.call_id}">(.*?)</tr>', page.text, re.DOTALL)
+            assert row and all(label in row[1] for label in ("미등록 발신", "모의 · 무응답", "연락 필요", "위험 표현"))
+            assert number not in row[1] and "7531" not in row[1]
+
+    asyncio.run(scenario())
+
+
+def test_mock_phone_notice_landline_receipt_and_staff_visit_return_call(sessions, monkeypatch):
+    def unexpected_provider():
+        pytest.fail("A mock phone ticket used the configured SMS provider")
+
+    monkeypatch.setattr("app.actions.send_sms.build_sms_channel", unexpected_provider)
+
+    async def scenario():
+        async with client() as http:
+            await signin(http)
+            notice_page = await http.get("/staff/notices")
+            data = {"csrf": csrf(notice_page), "title": "시연 단수 공지", "body": "급수관을 점검합니다.",
+                    "topic": "단수", "building": "101", "starts_at": "2027-01-15T10:00", "is_active": "true"}
+            posted = await http.post("/staff/notices", data=data, follow_redirects=True)
+            assert posted.status_code == 200
+            with sessions() as db:
+                notice_id = db.scalar(select(Notice.id).where(Notice.title == data["title"]))
+            mobile, first, _ = mock_phone_call(sessions, "단수 공지 알려 주세요.")
+            assert "급수관을 점검합니다" in first and "1월 15일 오전 10시" in first
+            updated = await http.post(f"/staff/notices/{notice_id}", data={
+                **data, "csrf": csrf(posted), "body": "점검 시작 시각을 바꿉니다.", "starts_at": "2027-01-15T11:00",
+            }, follow_redirects=True)
+            assert updated.status_code == 200
+            turns = ("단수 공지 알려 주세요.", *DEMO_UTTERANCES[:-1], "[1]")
+            landline, second, _ = mock_phone_call(sessions, *turns, number="02-0000-1203")
+            assert "점검 시작 시각을 바꿉니다" in second and "1월 15일 오전 11시" in second
+            assert "급수관을 점검합니다" not in second
+            assert landline.household_id == mobile.household_id and landline.verified_home == ("101", "1203")
+            assert landline.saved.status == "RECEIVED" and "다시 한 번" in second
+            with sessions() as db:
+                ticket = db.scalars(select(Ticket).where(Ticket.call_id == landline.call_id)).one()
+                assert "주방" in ticket.location
+                ticket_id, ticket_no = ticket.id, ticket.ticket_no
+            path = f"/staff/tickets/{ticket_id}"
+            detail = await http.get(path)
+            form = {"csrf": csrf(detail), "visit_date": "2027-01-16", "visit_time": "14:00"}
+            assert (await http.post(path, data=form)).status_code == 303
+            assert (await http.post(path, data=form)).status_code == 303
+            callback, reply, _ = mock_phone_call(sessions, "주방 누수 건 기사님은 언제 오세요?")
+            assert "1월 16일 오후 2시" in reply and callback.saved is None
+            stranger, blocked, _ = mock_phone_call(sessions, "주방 누수 건 기사님은 언제 오세요?",
+                                                    number="02-0000-0002")
+            assert stranger.household_id is None and "1월 16일 오후 2시" not in blocked
+            with sessions() as db:
+                messages = db.scalars(select(SMSLog).where(SMSLog.ticket_id == ticket_id).order_by(SMSLog.id)).all()
+                assert [(m.kind, m.status, m.to_number) for m in messages] == [
+                    ("receipt", "SIMULATED", "010-0000-1203"), ("visit", "SIMULATED", "010-0000-1203"),
+                ]
+                assert korean_datetime(db.get(Ticket, ticket_id).visit_at, weekday=True) in messages[1].body
+                turn = db.scalars(select(CallTurn).where(CallTurn.call_id == callback.call_id,
+                                    CallTurn.tool_name == "status_lookup")).one()
+                assert turn.tool_payload["ticket_no"] == ticket_no
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("outcome", "utterances", "target", "reason", "label"), [
+    ("completed", ("상담원 연결해 주세요.",), "agent", "user_request", "연결됨"),
+    ("no-answer", ("관리사무소 바꿔 주세요.",), "office", "user_request", "무응답"),
+    ("busy", ("부엌에서 가스 냄새가 나요.",), "agent", "hazard", "통화 중"),
+    ("failed", ("물이 새요", "[인식 실패]", "[인식 실패]"), "agent", "retry_exceeded", "연결 실패"),
+    ("no-answer", ("행사 공지 알려 주세요.", "네."), "office", "notice_lookup", "무응답"),
+    ("failed", ("물이 새요", "모르겠어요", "모르겠어요"), "agent", "retry_exceeded", "연결 실패"),
+])
+def test_mock_phone_handoff_results(sessions, outcome, utterances, target, reason, label):
+    if reason == "notice_lookup":
+        with sessions.begin() as db:
+            for notice in db.scalars(select(Notice).where(Notice.topic == "행사")):
+                notice.is_active = False
+    runtime, transcript, events = mock_phone_call(sessions, *utterances, outcome=outcome)
+    [event] = events
+    assert event.target == target and event.reason == reason
+    if reason == "hazard":
+        assert "상담원에게 긴급 확인 요청을 남겼어요" in transcript
+    assert "[모의 연결음]" in transcript and f"[모의 연결 결과] {outcome}" in transcript
+    callback = outcome != "completed"
+    assert ("연락 요청을 남겼어요" in transcript) == callback
+    with sessions.begin() as db:
+        call = db.get(Call, runtime.call_id)
+        assert call.transfer_result == outcome and call.ended_at is not None and "101동 1203호" in call.summary
+        assert record_mock_transfer(db, event, "failed" if outcome == "completed" else "completed") == outcome
+        turn = db.scalars(select(CallTurn).where(CallTurn.call_id == call.id,
+                            CallTurn.tool_name == "transfer_result")).one()
+        assert turn.tool_payload["callback_required"] == callback
+        assert turn.tool_payload["summary_sms_status"] == "SIMULATED"
+        assert turn.tool_payload["callback_sms_status"] == ("SIMULATED" if callback else None)
+        assert turn.text == call.summary
+
+    async def scenario():
+        async with client() as http:
+            await signin(http)
+            page = await http.get("/staff/tickets")
+            assert "통화 인계 및 연락 요청" in page.text
+            row = re.search(rf'data-handoff-call="{runtime.call_id}">(.*?)</tr>', page.text, re.DOTALL)
+            assert row and f"모의 · {label}" in row[1]
+            assert ("<strong>연락 필요</strong>" in row[1]) == callback
+    asyncio.run(scenario())
+
+
+def test_mock_phone_handoff_when_ticket_cannot_be_saved(sessions, monkeypatch):
+    def fail_to_save(*args, **kwargs):
+        raise SQLAlchemyError("ticket storage unavailable")
+
+    monkeypatch.setattr("app.voice.runtime.save_ticket", fail_to_save)
+    runtime, transcript, events = mock_phone_call(sessions, *DEMO_UTTERANCES, outcome="no-answer")
+    assert runtime.saved is None and runtime.receipt is None
+    [event] = events
+    assert (event.reason, event.target, event.ticket_no) == ("save_failed", "agent", None)
+    assert "접수를 저장하지 못했어요" in transcript and "연락 요청을 남겼어요" in transcript
+
+
+def test_mock_phone_does_not_announce_an_unsaved_callback(sessions, monkeypatch):
+    def fail_to_save(*args, **kwargs):
+        raise SQLAlchemyError("transfer result storage unavailable")
+
+    monkeypatch.setattr("app.voice.channels.record_mock_transfer", fail_to_save)
+    runtime, transcript, _ = mock_phone_call(sessions, "상담원 연결해 주세요.", outcome="no-answer")
+    assert "연결 결과를 기록하지 못했어요" in transcript and "연락 요청을 남겼어요" not in transcript
+    with sessions() as db:
+        assert db.get(Call, runtime.call_id).transfer_result is None
+
+
+def test_mock_phone_landline_without_mobile_reads_receipt_twice(sessions):
+    number = "02-0000-7751"
+    with sessions.begin() as db:
+        complex_id = db.scalar(select(Complex.id).where(Complex.kapt_code == "HANTONG-DEMO"))
+        db.add(Household(complex_id=complex_id, building="101", unit="7751", home_phone=number))
+    runtime, reply, _ = mock_phone_call(sessions, *DEMO_UTTERANCES, number=number)
+    assert runtime.saved.status == "RECEIVED"
+    assert "접수번호는" in reply and "다시 한 번" in reply and "문자로도 보내" not in reply
+    with sessions() as db:
+        message = db.scalars(select(SMSLog).join(Ticket).where(Ticket.call_id == runtime.call_id)).one()
+        assert (message.kind, message.status, message.to_number) == ("receipt", "SKIPPED", None)
 
 
 def test_staff_password_and_form_protection(sessions):

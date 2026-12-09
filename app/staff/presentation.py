@@ -37,6 +37,10 @@ SMS_STATUSES = {
     "FAILED": "발송 실패", "PENDING": "발송 대기", "SUBMITTING": "발송 요청 중",
     "UNCONFIRMED": "발송 결과 미확인",
 }
+TRANSFER_TARGETS = {"office": "관리사무소", "agent": "상담원"}
+TRANSFER_RESULTS = {
+    "completed": "연결됨", "no-answer": "무응답", "busy": "통화 중", "failed": "연결 실패",
+}
 
 
 def local_time(value: datetime | None, format_: str = "%Y.%m.%d %H:%M") -> str:
@@ -52,12 +56,19 @@ def deadline_label(due: date, today: date) -> tuple[str, str]:
     return f"D-{days}", "near" if days <= 3 else "normal"
 
 
-def urgent_labels(received_at: datetime | None, now: datetime, transfer_result: str | None) -> tuple[str, str]:
+def transfer_label(result: str | None, *, simulated: bool = False) -> str:
+    label = TRANSFER_RESULTS.get(result, "연결 요청됨")
+    return f"모의 · {label}" if simulated else label
+
+
+def urgent_labels(
+    received_at: datetime | None, now: datetime, transfer_result: str | None, *, simulated: bool = False,
+) -> tuple[str, str]:
     elapsed = "접수 시각 미확인"
     if received_at is not None:
         minutes = max(0, (now - received_at) // timedelta(minutes=1))
         elapsed = f"접수 후 {minutes}분"
-    return elapsed, "연결됨" if transfer_result == "completed" else "연결 요청됨"
+    return elapsed, transfer_label(transfer_result, simulated=simulated)
 
 
 def hazard_utterance(summary: str | None) -> str | None:
@@ -87,6 +98,7 @@ def demo_assignee(ticket: Ticket, home: Household | None) -> str:
 templates.env.filters["local_time"] = local_time
 templates.env.globals.update(
     statuses=STATUSES, hazards=HAZARDS, slot_names=SLOT_NAMES, sms_statuses=SMS_STATUSES, demo_assignee=demo_assignee,
+    transfer_targets=TRANSFER_TARGETS,
 )
 
 

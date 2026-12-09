@@ -1,12 +1,16 @@
 import argparse
+import re
 from uuid import uuid4
 
+from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
+from app.actions.handoff import MOCK_PHONE_PREFIX, TRANSFER_OUTCOMES
+from app.db.models import SMSLog, Ticket
 from app.db.session import get_engine
 from app.dialog.state_machine import Dialog
 from app.llm.adapter import build_adapter
-from app.voice.channels import TextChannel
+from app.voice.channels import MockPhoneChannel, TextChannel
 from app.voice.runtime import CallRuntime, run_call
 
 DEMO_UTTERANCES = (
@@ -36,9 +40,13 @@ def main() -> None:
     modes.add_argument("--guard-demo", choices=GUARD_DEMOS, help="위험 인계 또는 개인정보 거절 시나리오 실행")
     modes.add_argument("--lookup-demo", action="store_true", help="진행 조회, 최신 공지, 공지 없음 시나리오 실행")
     parser.add_argument("--from-number", default="010-0000-1203", help="시뮬레이션에 사용할 가상 발신번호")
+    parser.add_argument("--mock-phone", choices=TRANSFER_OUTCOMES, help="가상 발신과 지정한 모의 연결 결과로 실행")
     args = parser.parse_args()
+    mock_phone = args.mock_phone is not None
+    if mock_phone and not re.fullmatch(r"(?:010|02)-0000-[0-9]{4}", args.from_number):
+        parser.error("--mock-phone 발신번호에는 010-0000-xxxx 또는 02-0000-xxxx 형식의 가상 번호를 사용하세요.")
     try:
-        adapter = build_adapter()
+        adapter = build_adapter("rule" if mock_phone else None)
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -57,11 +65,24 @@ def main() -> None:
     else:
         demo_lines = GUARD_DEMOS.get(args.guard_demo)
     script = iter(demo_lines or ())
-    channel = TextChannel(demo_input if demo_lines else lambda: input("입주민: "))
-    runtime = CallRuntime(sessions, Dialog(adapter), f"text-{uuid4()}", from_number=args.from_number)
+    read = demo_input if demo_lines else lambda: input("입주민: ")
+    if mock_phone:
+        print(f"[모의 전화] 발신 {args.from_number}")
+        channel = MockPhoneChannel(read, sessions, args.mock_phone)
+        prefix = MOCK_PHONE_PREFIX
+    else:
+        channel = TextChannel(read)
+        prefix = "text-"
+    runtime = CallRuntime(sessions, Dialog(adapter, phone_handoffs=mock_phone), f"{prefix}{uuid4()}", from_number=args.from_number)
     saved = run_call(channel, runtime)
     if saved:
         print(f"[DB] {saved.status}")
+        if mock_phone and saved.status == "RECEIVED":
+            with sessions() as db:
+                delivery = db.scalar(select(SMSLog.status).join(Ticket).where(
+                    Ticket.ticket_no == saved.ticket_no, SMSLog.kind == "receipt",
+                ))
+            print(f"[DB] {saved.ticket_no} 접수 문자 {delivery or '미발송'}")
     elif args.guard_demo == "privacy":
         print("[DB] 접수 기록 없음")
     if args.demo and (saved is None or saved.status != "RECEIVED"):

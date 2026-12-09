@@ -128,6 +128,10 @@ def notice_reply(
     message = f"{NOTICE_INTRO} {notice.body.strip()}"
     if not message.endswith((".", "!", "?", "。", "！", "？")):
         message += "."
+    if notice.starts_at is not None:
+        message += f" {korean_datetime(notice.starts_at)}에 시작해요."
+    if notice.ends_at is not None:
+        message += f" {korean_datetime(notice.ends_at)}까지 진행해요."
     if updated is None:
         return f"{message} 공지가 올라온 시각은 확인할 수 없어요. 관리사무소로 연결해 드릴까요?", "office"
     message = f"{message} {korean_datetime(updated)}에 올라온 공지예요."

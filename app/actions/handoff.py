@@ -1,15 +1,20 @@
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import Call, CallTurn
 from app.dialog.slots import Slots
+from app.sms.channels import MockSmsChannel
 
+MOCK_PHONE_PREFIX = "mock-phone-"
+TRANSFER_OUTCOMES = ("completed", "no-answer", "busy", "failed")
+CALLBACK_OUTCOMES = TRANSFER_OUTCOMES[1:]
 REASONS = {
     "hazard": "위험 표현",
     "user_request": "상담원 연결 요청",
     "retry_exceeded": "반복 질문 후에도 정보 또는 동의 미확인",
+    "save_failed": "접수 저장 실패",
     "privacy_request": "개인정보 안내 후 관리사무소 확인 요청",
     "notice_lookup": "공지 조회 후 관리사무소 연결 요청",
     "status_lookup": "접수 진행 조회 후 연결 요청",
@@ -80,7 +85,7 @@ def queue_handoff(
 
     event = CallTurn(
         call_id=call.id, seq=seq, speaker="system", state="HANDOFF",
-        tool_name="handoff", tool_payload=payload,
+        text=call.summary, tool_name="handoff", tool_payload=payload,
     )
     db.add(event)
     db.flush()
@@ -88,3 +93,44 @@ def queue_handoff(
         id=event.id, call_id=call.id, provider_call_id=call.provider_call_id,
         ticket_no=ticket_no, target=target, reason=reason, hazard_type=hazard_type, active_call=active_call,
     )
+
+
+def record_mock_transfer(db: Session, event: HandoffEvent, outcome: str) -> str | None:
+    if outcome not in TRANSFER_OUTCOMES:
+        raise ValueError("Unsupported transfer outcome")
+    call = db.get(Call, event.call_id, with_for_update=True)
+    if call is None or not (call.provider_call_id or "").startswith(MOCK_PHONE_PREFIX):
+        return None
+    request = db.get(CallTurn, event.id)
+    if request is None or request.call_id != call.id or request.tool_name != "handoff":
+        return None
+    payload = request.tool_payload or {}
+    if not payload.get("active_call"):
+        return None
+    previous = db.scalar(select(CallTurn).where(
+        CallTurn.call_id == call.id, CallTurn.tool_name == "transfer_result",
+        CallTurn.tool_payload.contains({"request_id": request.id}),
+    ))
+    if previous is not None:
+        return previous.tool_payload["outcome"]
+    if call.ended_at is not None:
+        return None
+
+    callback = outcome in CALLBACK_OUTCOMES
+    to_number = "010-0000-0000" if payload["target"] == "office" else "010-0000-0001"
+    summary = request.text or REASONS[payload["reason"]]
+    sms = MockSmsChannel()
+    before = sms.send(to_number, summary)
+    followup = sms.send(to_number, f"[연락 필요]\n{summary}") if callback else None
+    call.transfer_result = outcome
+    seq = db.scalar(select(func.max(CallTurn.seq)).where(CallTurn.call_id == call.id)) or 0
+    db.add(CallTurn(
+        call_id=call.id, seq=seq + 1, speaker="system", state="HANDOFF",
+        text=summary, tool_name="transfer_result", tool_payload={
+            "request_id": request.id, "outcome": outcome, "simulated": True,
+            "callback_required": callback, "target": payload["target"], "reason": payload["reason"],
+            "summary_sms_status": before.status,
+            "callback_sms_status": followup.status if followup else None,
+        },
+    ))
+    return outcome

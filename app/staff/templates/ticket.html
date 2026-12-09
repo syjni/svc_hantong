@@ -25,7 +25,7 @@
         <section class="wcard wcard--urgent" aria-labelledby="urgent-response">
           <h2 class="wcard__title" id="urgent-response">긴급 대응</h2>
           {% if call %}
-            <p><strong>{{ urgency[1] }}</strong>{% if call.transfer_target == "office" %} · 관리사무소{% endif %}</p>
+            <p><strong>{{ urgency[1] }}</strong>{% if call.transfer_target in transfer_targets %} · {{ transfer_targets[call.transfer_target] }}{% endif %}</p>
           {% else %}
             <p>연결 기록 {{ empty_value() }}</p>
           {% endif %}

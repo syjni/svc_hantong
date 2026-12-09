@@ -3,17 +3,20 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, text
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST
+from app.actions.handoff import CALLBACK_OUTCOMES, MOCK_PHONE_PREFIX
 from app.actions.lookups import ticket_title
 from app.actions.send_sms import queue_visit, send_queued_sms
 from app.db.models import Call, CallTurn, Complex, Household, Notice, SMSLog, Ticket
 from app.db.access import web_engine
 from app.llm.contracts import DialogState
 from app.staff.auth import csrf_token, redirect, require_csrf, require_staff
-from app.staff.presentation import HAZARDS, STATUSES, deadline_label, hazard_utterance, local_time, render, urgent_labels
+from app.staff.presentation import (
+    HAZARDS, STATUSES, deadline_label, hazard_utterance, local_time, render, transfer_label, urgent_labels,
+)
 from app.web_ui import demo_complex_name
 
 router = APIRouter(prefix="/staff", dependencies=[Depends(require_staff)])
@@ -56,7 +59,8 @@ def list_tickets(request: Request, db: StaffDB, status: str = "", category: str 
         .scalar_subquery()
     )
     query = (
-        select(Ticket, Household, Call.transfer_result, Call.summary, case((Ticket.urgent, first_statement)))
+        select(Ticket, Household, Call.transfer_result, Call.summary, Call.provider_call_id,
+               case((Ticket.urgent, first_statement)))
         .outerjoin(Household, Ticket.household_id == Household.id)
         .outerjoin(Call, Ticket.call_id == Call.id)
         .order_by(Ticket.urgent.desc(), status_order, Ticket.due_date, Ticket.received_at, Ticket.id)
@@ -76,11 +80,12 @@ def list_tickets(request: Request, db: StaffDB, status: str = "", category: str 
         *(func.count().filter(Ticket.status == key) for key in STATUSES),
     ).select_from(Ticket)).one()
     rows = []
-    for ticket, home, result, summary, first_text in db.execute(query):
+    for ticket, home, result, summary, provider_call_id, first_text in db.execute(query):
         if category and category not in ticket_categories(ticket):
             continue
         if ticket.urgent:
-            timing = urgent_labels(ticket.received_at, now, result)
+            timing = urgent_labels(ticket.received_at, now, result,
+                                   simulated=(provider_call_id or "").startswith(MOCK_PHONE_PREFIX))
             urgent_summary = hazard_utterance(summary) or first_text or ticket.symptom or HAZARDS.get(ticket.hazard_type)
         else:
             timing = deadline_label(ticket.due_date, now.date())
@@ -100,11 +105,25 @@ def list_tickets(request: Request, db: StaffDB, status: str = "", category: str 
     schedule = [(ticket.visit_at, ticket, home, None) for ticket, home in visits]
     schedule.extend((notice.starts_at, None, None, notice) for notice in notice_starts)
     schedule.sort(key=lambda entry: entry[0])
+    # Include direct requests that did not create a ticket. Staff RLS limits the household join.
+    handoff_query = (select(Call, Household, Ticket.id)
+                     .join(Household, Call.household_id == Household.id)
+                     .outerjoin(Ticket, Ticket.call_id == Call.id)
+                     .where(Call.transfer_target.is_not(None)))
+    handoffs = [(call, home, ticket_id, transfer_label(call.transfer_result,
+                 simulated=(call.provider_call_id or "").startswith(MOCK_PHONE_PREFIX)),
+                 call.transfer_result in CALLBACK_OUTCOMES) for call, home, ticket_id in db.execute(handoff_query)]
+    unverified = db.execute(text(
+        "SELECT id, started_at, transfer_target, transfer_result, summary FROM public.staff_unverified_handoff"
+    )).mappings()
+    handoffs.extend((row, None, None, transfer_label(row.transfer_result, simulated=True),
+                     row.transfer_result in CALLBACK_OUTCOMES) for row in unverified)
+    handoffs.sort(key=lambda row: (row[4], row[0].id), reverse=True)
     return render(
         request, "tickets.html", section="tickets", csrf=csrf_token(request), rows=rows,
         complex_name=demo_complex_name(db), selected_status=status, total_count=total_count, urgent_count=urgent_count,
         state_counts=dict(zip(STATUSES, state_totals, strict=True)), today_count=today_count,
-        now=now, schedule=schedule, near_count=near_count, categories=CATEGORIES, category=category,
+        now=now, schedule=schedule, near_count=near_count, categories=CATEGORIES, category=category, handoffs=handoffs,
     )
 
 
@@ -140,7 +159,8 @@ def _detail(
     call = db.get(Call, ticket.call_id) if ticket.call_id is not None else None
     contact = next((number for number in (home.mobile_phone, home.home_phone)
                     if number and re.fullmatch(r"010-0000-[0-9]{4}", number)), None) if home else None
-    urgency = urgent_labels(ticket.received_at, datetime.now(KST), call.transfer_result if call else None)
+    urgency = urgent_labels(ticket.received_at, datetime.now(KST), call.transfer_result if call else None,
+                            simulated=call is not None and (call.provider_call_id or "").startswith(MOCK_PHONE_PREFIX))
     messages = db.scalars(select(SMSLog).where(SMSLog.ticket_id == ticket.id).order_by(SMSLog.id)).all()
     turns = []
     if call is not None:

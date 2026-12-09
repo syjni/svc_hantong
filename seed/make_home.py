@@ -1,11 +1,17 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST
-from app.db.models import Call, ExtensionRequest, VirtualDevice
+from app.db.models import Call, ExtensionRequest, Fee, VirtualDevice
+
+
+def make_demo_fee(db: Session, household_id: int, day: date) -> None:
+    db.execute(insert(Fee).values(
+        household_id=household_id, bill_month=day.replace(day=1), amount=153_000, due_date=day.replace(day=25),
+    ).on_conflict_do_nothing(index_elements=["household_id", "bill_month"]))
 
 
 def make_home(db: Session, household_id: int) -> None:

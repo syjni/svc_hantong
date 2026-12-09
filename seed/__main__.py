@@ -2,15 +2,13 @@ import argparse
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST
-from app.db.models import Fee
 from app.db.session import get_engine
 from seed.csv_data import CSVError, load_kit
 from seed.make_complex import make_complex
-from seed.make_home import make_home
+from seed.make_home import make_demo_fee, make_home
 from seed.make_notices import make_notices
 from seed.make_tickets import make_tickets
 from seed.reset_tickets import clear_seed_sms, delete_simulated_calls
@@ -34,14 +32,9 @@ def main() -> None:
             else:
                 notices = make_notices(session, complex_id, kit.get("notices", []))
                 tickets = make_tickets(session, households, kit.get("tickets", []))
-                month = datetime.now(KST).date().replace(day=1)
                 if options.data_dir == Path(__file__).with_name("data"):
                     make_home(session, households[("101", "1203")])
-                session.execute(
-                    insert(Fee).values(
-                        household_id=households[("101", "1203")], bill_month=month, amount=153_000, due_date=month.replace(day=25),
-                    ).on_conflict_do_nothing(index_elements=["household_id", "bill_month"])
-                )
+                make_demo_fee(session, households[("101", "1203")], datetime.now(KST).date())
     except (OSError, CSVError) as exc:
         parser.exit(1, f"{exc}\n")
 

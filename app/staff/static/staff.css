@@ -133,6 +133,8 @@ h4 { font-size: var(--sf-label); font-weight: 500; color: var(--c-label); }
 .agenda li { display: flex; gap: 12px; padding: 9px 12px; }
 .agenda a:hover, .back-link:hover { text-decoration: underline; }
 .sheet, .wcard, .transcript { background: var(--c-surface); border-radius: var(--r-card); box-shadow: var(--lift); }
+.handoffs h2 { margin: 0; padding: 14px 18px; font-size: 1.1rem; }
+.handoffs td:last-child strong { display: block; color: var(--c-label); }
 table { width: 100%; border-spacing: 0; text-align: left; }
 th, td { padding: 5px 14px; }
 th { background: var(--c-bg); height: 38px; }

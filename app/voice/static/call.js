@@ -28,7 +28,7 @@ let active;
 function setStatus(call, mode, message) {
   orb.dataset.mode = call.urgent ? 'urgent' : mode;
   status.classList.toggle('call__state--urgent', Boolean(call.urgent));
-  const label = call.urgent ? '긴급 · 관리사무소에 연결 중' : message;
+  const label = call.urgent ? '긴급 · 관리사무소에 인계 요청을 남겼어요' : message;
   if (status.textContent !== label) status.textContent = label;
 }
 

@@ -36,11 +36,6 @@ class Slots(BaseModel):
     def standard_location(cls, value: str | None) -> str | None:
         return normalize_location(value) if value else value
 
-    @field_validator("severity")
-    @classmethod
-    def standard_severity(cls, value: str | None) -> str | None:
-        return (severity_from_text(value) or value) if value else value
-
     @model_validator(mode="after")
     def read_leak_severity(self) -> "Slots":
         if not self.severity and self.symptom and (self.defect_type == "누수" or "샘" in self.symptom):

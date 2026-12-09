@@ -9,6 +9,8 @@ ASK_FURTHER_HELP = "어떤 걸 도와드릴까요?"
 BUTTON_CONFIRMATION = "맞으면 1번, 아니면 2번을 눌러 주세요."
 NOTICE_INTRO = "공지를 읽어 드릴게요."
 RECEIPT_INTRO = "접수됐어요."
+URGENT_HANDOFF_RECORDED = "관리사무소에 긴급 확인 요청을 남겼어요."
+URGENT_AGENT_HANDOFF_RECORDED = "상담원에게 긴급 확인 요청을 남겼어요."
 
 REPORTED_ENDINGS = (
     ("샙니다", "샌다고"),

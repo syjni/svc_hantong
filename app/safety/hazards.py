@@ -24,6 +24,18 @@ WATER_FLOW = re.compile(r"누수|새(?:$|[요서고는어네지게])|샌|샜|샙
 WATER_FLOW_DENIAL = re.compile(
     r"안(?:새|샜|떨어|흘러)|(?:새|떨어지|흐르)(?:지|진|지는|지도)않|누수(?:가|는|도)?(?:없|아니)"
 )
+ELECTRICAL_SMELL = re.compile(
+    r"(?:전선|콘센트|멀티탭|차단기|두꺼비집|분전반|배전반|전등|조명)(?:주변|근처|쪽)?(?:에서|에|이|가)?타는냄새"
+)
+STATIC_HANDLE = re.compile(
+    r"(?:문고리|손잡이)[^.!?]{0,24}?찌릿(?:찌릿)?[^.!?]{0,20}?정전기(?:예요|에요|입니다|야)(?![가-힣])"
+)
+RESOLVED_SMELL = re.compile(
+    r"(?:어제|엊그제|지난\s*밤|아까)(?:는|에)?[\s,]*"
+    r"(?:타는\s*냄새|탄\s*냄새|탄내)(?:가|는)?\s*(?:났|났었|나던)(?:는데|지만|고)[\s,]*"
+    r"(?:지금|이제)(?:은|는)?[\s,]*(?:괜찮(?:아요|습니다|다|아)|(?:아무\s*)?냄새(?:는|도|가)?\s*안\s*나(?:요|네요)?)"
+    r"(?![가-힣]|\s+(?:보이|보여|같|싶))"
+)
 NEGATION = re.compile(
     r"(?:안(?:나|났|닿|보이|보여|튀|느껴|새|샜|타|들어|있|생겼|떨어|흘러|울|내려|붙|젖)|"
     r"(?:지|진|지는|지도)않|없|아니(?:에요|예요|야|고|라는|라고)|못(?:느껴|봤|보))"
@@ -98,6 +110,16 @@ def _water_electric_rule() -> HazardRule:
 
 
 @cache
+def _unrelated_water_fixture() -> re.Pattern[str]:
+    fixture = "|".join(re.escape(name) for name in _water_electric_rule().require_any if " " not in name)
+    return re.compile(
+        rf"(?:{fixture})(?:(?:은|는|이|가)\s*(?:멀쩡하고|정상이고|문제\s*없고)"
+        r"(?=\s*(?:베란다|창가|창문|욕실|화장실|주방|부엌|거실|안방|작은방|큰방)(?:에서|\s*쪽))|"
+        r"(?:에서|에|에는)\s*(?:물(?:이|은)?\s*)?(?:떨어지|흐르|닿|들어가)는\s*(?:게|것이)\s*아니라)\s*"
+    )
+
+
+@cache
 def _nearby_fixture_answer() -> re.Pattern[str]:
     fixtures = "|".join(re.escape(name) for name in _water_electric_rule().require_any if " " not in name)
     nearby = r"(?:가까이|근처|주변|(?:바로)?옆)에?"
@@ -105,6 +127,18 @@ def _nearby_fixture_answer() -> re.Pattern[str]:
         rf"(?:아|야|좀)*(?:네|예|응)?(?:{nearby})?(?:{fixtures})(?:은|는|이|가)?(?:{nearby})?"
         r"(?:있(?:어(?:요)?|습니다|네요|다(?:고(?:요)?|니까(?:요)?)?|잖아(?:요)?|음)?"
         r"|가까워(?:요)?|가깝(?:다|습니다)|이에요|이야)?"
+    )
+
+
+@cache
+def _nearby_fixture_unknown() -> re.Pattern[str]:
+    fixtures = "|".join(re.escape(name) for name in _water_electric_rule().require_any)
+    item = rf"(?:{fixtures})"
+    return re.compile(
+        rf"(?:가까이|근처에|주변에)?{item}(?:(?:이나|나|또는|하고|과|와){item})*"
+        r"(?:은|는|이|가)?(?:근처에|가까이|주변에)?"
+        r"(?:있(?:는지)?|가까운지|가까이있는지)(?:는)?(?:잘|정확히)?"
+        r"(?:모르겠(?:어요|어|습니다)|몰라(?:요)?)"
     )
 
 
@@ -143,6 +177,7 @@ def _similar_spans(text: str, phrase: str):
 
 def _matches(clause: str, water_context: bool, *, direct_denial: bool = False) -> list[RiskDecision]:
     text = _polarity_text(clause)
+    electric_smells = {match.end() for match in ELECTRICAL_SMELL.finditer(text)}
     hits: list[tuple[int, int, HazardRule, bool]] = []
     for rule in hazard_rules():
         if rule.require_any:
@@ -168,7 +203,10 @@ def _matches(clause: str, water_context: bool, *, direct_denial: bool = False) -
             (match.start(), match.end(), rule, False)
             for pattern in patterns
             for match in re.finditer(pattern, text)
+            if not (rule.id == "fire_smoke" and pattern == "타는냄새" and match.end() in electric_smells)
         )
+        if rule.id == "electric":
+            hits.extend((match.start(), match.end(), rule, False) for match in ELECTRICAL_SMELL.finditer(text))
         exact = {(start, end) for start, end, matched, _ in hits if matched.id == rule.id}
         variants = {
             (match.start(), match.end())
@@ -242,7 +280,10 @@ def _inspect_risk(
     raw: str, *, water_context: bool, cleared: str | None, checking_water_near_electricity: bool = False,
 ) -> RiskDecision | None:
     # Preserve a negation at the end of a compound clause before splitting it.
-    normalized = raw.replace("없고", "없어요,").replace("않고", "않아요,")
+    normalized = STATIC_HANDLE.sub(lambda match: match[0].replace("찌릿", ""), raw)
+    normalized = RESOLVED_SMELL.sub(" ", normalized)
+    normalized = _unrelated_water_fixture().sub(" ", normalized)
+    normalized = normalized.replace("없고", "없어요,").replace("않고", "않아요,")
     water_rule = _water_electric_rule()
     candidates = []
     nearby_water = False
@@ -257,6 +298,8 @@ def _inspect_risk(
             # clause can confirm or deny contact without repeating the fixture name.
             if _nearby_fixture_answer().fullmatch(text):
                 fixtures_present = True
+                matches = [match for match in matches if match.rule.id != water_rule.id]
+            elif _nearby_fixture_unknown().fullmatch(text):
                 matches = [match for match in matches if match.rule.id != water_rule.id]
             elif CONTACT_DENIAL.fullmatch(text):
                 matches.append(RiskDecision(RiskAction.NO_CONTACT, water_rule))

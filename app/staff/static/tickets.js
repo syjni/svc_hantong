@@ -3,6 +3,7 @@ const summary = document.querySelector('#ticket-summary');
 const visibleCount = document.querySelector('#visible-ticket-count');
 const updates = document.querySelector('#ticket-updates');
 const visits = document.querySelector('#today-visits');
+const handoffs = document.querySelector('#handoff-list');
 document.querySelector('#status').addEventListener('change', event => event.target.form.requestSubmit());
 const activeBadges = new Set();
 let lastSnapshot = rows.innerHTML;
@@ -47,6 +48,11 @@ async function refreshTickets() {
     const nextVisits = page.querySelector('#today-visits');
     if (visits.innerHTML !== nextVisits.innerHTML && !visits.contains(document.activeElement)) {
       visits.replaceChildren(...nextVisits.childNodes);
+    }
+    const nextHandoffs = page.querySelector('#handoff-list');
+    if (handoffs.innerHTML !== nextHandoffs.innerHTML && !handoffs.contains(document.activeElement)) {
+      handoffs.replaceChildren(...nextHandoffs.childNodes);
+      handoffs.hidden = nextHandoffs.hidden;
     }
     if (next.innerHTML === lastSnapshot) return;
 

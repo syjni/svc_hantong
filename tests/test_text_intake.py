@@ -9,7 +9,9 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db.models import Call, CallTurn, Complex, Household, Notice, SMSLog, Ticket
 from app.db.session import get_engine
+from app.dialog.slots import Slots
 from app.dialog.state_machine import Dialog
+from app.dialog.templates import URGENT_HANDOFF_RECORDED
 from app.llm.contracts import DialogState
 from app.llm.rules import RuleAdapter
 from app.voice.channels import TextChannel
@@ -380,6 +382,19 @@ def test_disconnect_without_agreement_saves_needs_info_after_complete_readback(s
         assert db.get(Call, runtime.call_id).handoff_reason == "disconnected"
 
 
+def test_water_contact_denial_after_readback_keeps_confirmation_available(sessions):
+    runtime = new_call(sessions)
+    runtime.start()
+    runtime.dialog.slots = Slots(location="부엌 벽", symptom="벽이 젖음",
+                                 started_at_raw="그저께부터", severity="손바닥만큼 젖음")
+    assert runtime.dialog._ask_missing().is_readback
+    response = runtime.receive("콘센트에는 물이 안 닿아요")
+    assert "벽이 젖음" in response and "맞으세요?" in response
+    assert runtime.dialog.can_confirm and runtime.saved is None
+    assert "접수됐어요" in runtime.receive("네 맞아요")
+    assert runtime.saved.status == "RECEIVED"
+
+
 @pytest.mark.parametrize(
     ("utterances", "unverified"),
     [(("물이 새요",), None), (("물이 새요", "글쎄요", "잘 모르겠어요"), {"location": "잘 모르겠어요"})],
@@ -542,7 +557,7 @@ def test_opening_interjection_keeps_the_correct_leak_routing_and_storage(session
         turns = (*turns, "네, 맞아요.")
     result, lines = play(runtime, turns)
     assert result.status == ("NEEDS_INFO" if urgent else "RECEIVED")
-    assert ("지금 관리사무소로 연결해 드릴게요." in lines[-1]) is urgent
+    assert (URGENT_HANDOFF_RECORDED in lines[-1]) is urgent
     with sessions() as db:
         ticket = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
         assert ticket.urgent is urgent and ticket.hazard_type == ("water_electric" if urgent else None)
@@ -564,7 +579,7 @@ def test_electrical_fixtures_in_the_following_clause_change_leak_routing(session
     )
     result, lines = play(runtime, turns)
     assert result.status == ("NEEDS_INFO" if urgent else "RECEIVED")
-    assert ("지금 관리사무소로 연결해 드릴게요." in lines[-1]) is urgent
+    assert (URGENT_HANDOFF_RECORDED in lines[-1]) is urgent
     with sessions() as db:
         ticket = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
         assert ticket.urgent is urgent and ticket.hazard_type == ("water_electric" if urgent else None)
@@ -584,7 +599,7 @@ def test_requesting_a_person_during_hazard_confirmation_transfers_as_urgent(sess
         runtime.receive(spoken)
     assert runtime.hazards.pending is not None
     response = runtime.receive("사람이랑 통화할래요.")
-    assert response.endswith("지금 관리사무소로 연결해 드릴게요.")
+    assert response.endswith(URGENT_HANDOFF_RECORDED)
     event = runtime.take_handoff()
     assert event is not None and event.active_call
     assert (event.reason, event.target, event.hazard_type) == ("hazard", "office", kind)
@@ -620,7 +635,7 @@ def test_risk_check_sees_raw_text_before_redaction_and_bypasses_adapter(sessions
     assert result.status == "NEEDS_INFO"
     assert lines[-1] == (
         "한통: 지금 바로 가스 밸브를 잠그고, 창문을 열어 주세요. 전기 스위치는 만지지 마세요. "
-        "위험하면 집 밖으로 나가 119에 전화하세요. 지금 관리사무소로 연결해 드릴게요."
+        f"위험하면 집 밖으로 나가 119에 전화하세요. {URGENT_HANDOFF_RECORDED}"
     )
     with sessions() as db:
         call = db.get(Call, runtime.call_id)
@@ -711,7 +726,7 @@ def test_risk_after_agreement_does_not_announce_a_receipt_again(sessions):
     runtime = new_call(sessions)
     result, lines = play(runtime, (*DEMO_UTTERANCES, "부엌에서 가스 냄새가 나요."))
     assert result.status == "RECEIVED"
-    assert lines[-1].endswith("지금 관리사무소로 연결해 드릴게요.")
+    assert lines[-1].endswith(URGENT_HANDOFF_RECORDED)
     assert "접수번호" not in lines[-1]
     with sessions() as db:
         stored = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
@@ -728,7 +743,7 @@ def test_handoff_event_is_committed_and_dispatched_once_after_the_announcement(s
 
     class RecordingChannel(TextChannel):
         def handoff(self, event):
-            assert lines[-1].endswith("지금 관리사무소로 연결해 드릴게요.")
+            assert lines[-1].endswith(URGENT_HANDOFF_RECORDED)
             with sessions() as db:
                 stored = db.get(CallTurn, event.id)
                 assert stored.tool_name == "handoff"
@@ -767,7 +782,7 @@ def test_each_other_hazard_speaks_briefly_then_requests_office_handoff(sessions,
     result, lines = play(runtime, (utterance,))
     assert result.status == "NEEDS_INFO"
     assert lines[-1].startswith(f"한통: {first_sentence} ")
-    assert lines[-1].endswith("119에 전화하세요. 지금 관리사무소로 연결해 드릴게요.")
+    assert lines[-1].endswith(f"119에 전화하세요. {URGENT_HANDOFF_RECORDED}")
     with sessions() as db:
         ticket = db.scalars(select(Ticket).where(Ticket.call_id == runtime.call_id)).one()
         assert ticket.urgent is True and ticket.hazard_type == kind

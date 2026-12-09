@@ -20,6 +20,29 @@
     {{ metric("방문 예정", state_counts.SCHEDULED, "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-11 5 2 2 4-4") }}
     {{ metric("15일 기한 임박", near_count, "M6 3h12M6 21h12M7 3v4l10 10v4M17 3v4L7 17v4", "deadline") }}
   </dl>
+  <div id="handoff-list"{% if not handoffs %} hidden{% endif %}>
+  {% if handoffs %}
+    <section class="sheet handoffs" aria-labelledby="handoff-heading">
+      <h2 id="handoff-heading">통화 인계 및 연락 요청</h2>
+      <table class="tickets" aria-labelledby="handoff-heading">
+        <thead><tr>{% for heading in ["통화 시각", "세대", "연결 대상", "인계 요약", "연결 결과"] %}<th scope="col">{{ heading }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for call, home, ticket_id, result, callback in handoffs %}
+            <tr class="tcard" data-handoff-call="{{ call.id }}">
+              <td><time>{{ call.started_at|local_time("%m.%d %H:%M") or empty_value() }}</time></td>
+              <td>{% if home %}{{ residence(home) }}{% else %}미등록 발신{% endif %}</td>
+              <td>{{ transfer_targets.get(call.transfer_target, call.transfer_target) }}</td>
+              <td>{% for line in (call.summary or "").splitlines() %}<div>{{ line }}</div>{% endfor %}
+                {% if ticket_id %}<a class="ticket-link" href="/staff/tickets/{{ ticket_id }}">접수 상세</a>{% endif %}
+              </td>
+              <td>{{ result }}{% if callback %} <strong>연락 필요</strong>{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  {% endif %}
+  </div>
   <div class="filter-bar">
     <nav class="chips" aria-label="접수 유형 필터">
       {% for key, label in [("", "전체")] + categories.items()|list %}

@@ -34,7 +34,7 @@ def test_leak_readback_uses_reported_speech_and_keeps_resident_details():
     )
     assert readback(slots) == (
         "주방에서 어제부터 물이 샌다고 하셨어요. "
-        "가끔 그렇고, 근처에 전등이나 콘센트는 없다고 하셨어요. 맞으세요?"
+        "가끔 한 방울씩 떨어지고, 근처에 전등이나 콘센트는 없다고 하셨어요. 맞으세요?"
     )
 
 

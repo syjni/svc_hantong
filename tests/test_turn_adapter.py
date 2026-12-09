@@ -7,6 +7,7 @@ from openai import OpenAI
 from sqlalchemy.orm import sessionmaker
 
 from app.dialog.dates import started_date
+from app.dialog.normalization import report_observation
 from app.dialog.slots import Slots
 from app.dialog.state_machine import Dialog
 from app.llm import adapter
@@ -20,6 +21,23 @@ def test_rules_keep_fixture_relation_and_both_leak_severity_details():
     assert slots.location == "주방 싱크대 아래"
     assert slots.severity == "조금씩 계속"
     assert extract_slots("현관 그 도어락이 안 열려요.", Slots()).location == "현관 도어락"
+
+
+def test_rules_preserve_the_time_of_day_and_specific_fixture():
+    slots = extract_slots("어제 저녁부터 주방 싱크대 수도에서 물이 새요.", Slots())
+    assert slots.started_at_raw == "어제 저녁부터"
+    assert slots.location == "주방 싱크대 수도"
+
+
+@pytest.mark.parametrize(("spoken", "issue", "observation"), [
+    ("벽에 금이 간 것 같아요", "균열", "벽에 금이 간 것 같음"),
+    ("현관 손잡이가 빠졌어요", "들뜸·탈락", "현관 손잡이가 빠짐"),
+    ("장판 한쪽이 들떠서 일어나 있어", "들뜸·탈락", "장판 한쪽이 들떠서 일어나 있음"),
+    ("물이 고여요", "누수", "물이 고임"),
+])
+def test_rules_store_the_observed_symptom_before_follow_up_questions(spoken, issue, observation):
+    slots = extract_slots(spoken, Slots())
+    assert slots.defect_type == issue and report_observation(slots.symptom) == observation
 
 
 def test_onset_supports_spoken_month_day_and_the_previous_year():
@@ -147,8 +165,8 @@ def test_rules_first_only_calls_model_for_unresolved_answer_and_resets_usage():
     runtime = CallRuntime(sessionmaker(), dialog, "rules-first-test")
     assert "어디에서" in runtime.decide("물이 새요").turn.text
     assert not dialog.llm_called
-    assert "언제부터" in runtime.decide("다용도실이에요.").turn.text
-    assert dialog.llm_called and fallback.calls == [(DialogState.AS_INTAKE, "다용도실이에요.")]
+    assert "언제부터" in runtime.decide("팬트리 안쪽이에요.").turn.text
+    assert dialog.llm_called and fallback.calls == [(DialogState.AS_INTAKE, "팬트리 안쪽이에요.")]
     assert runtime.decide("가수 냄새가 나요.").hazard_candidate.category == "가스"
     assert not dialog.llm_called
 
@@ -207,10 +225,11 @@ def test_only_a_request_to_connect_hands_off():
     assert dialog.turn("상담원 연결해 주세요.").direct_handoff == "agent"
 
 
-@pytest.mark.parametrize("location_answer", [
-    "욕실 말고 주방", "아니 주방", "아니요, 주방이에요.", "주방이에요, 주방", "주방에서 물이세요.",
+@pytest.mark.parametrize(("location_answer", "expected"), [
+    ("욕실 말고 주방", "주방 천장"), ("아니 주방", "주방"), ("아니요, 주방이에요.", "주방"),
+    ("주방이에요, 주방", "주방"), ("주방에서 물이세요.", "주방"),
 ])
-def test_observed_leak_variants_and_explicit_location_corrections_do_not_call_luna(location_answer):
+def test_observed_leak_variants_and_explicit_location_corrections_do_not_call_luna(location_answer, expected):
     class UnexpectedModel:
         uses_llm = True
 
@@ -227,7 +246,8 @@ def test_observed_leak_variants_and_explicit_location_corrections_do_not_call_lu
     assert runtime.decide("없어요.").turn.is_readback
     corrected = runtime.decide(location_answer)
     assert corrected.text == location_answer and corrected.turn.is_readback
-    assert corrected.turn.text.startswith("주방에서 어제부터")
+    assert dialog.slots.location == expected
+    assert corrected.turn.text.startswith(f"{expected}에서 어제부터")
     assert not dialog.llm_called
 
 
@@ -244,3 +264,26 @@ def test_answer_about_drops_does_not_replace_location():
     merged = current.merge(patch)
     assert merged.location == "주방"
     assert merged.severity == "가끔"
+
+
+def test_readback_followups_keep_symptom_and_require_fresh_agreement():
+    dialog = Dialog(RuleAdapter())
+    dialog.start()
+    dialog.turn("욕실 천장에서 어제부터 가끔 물이 새요.")
+    assert dialog.turn("전등이나 콘센트는 없어요.").is_readback
+    assert dialog.turn("아무것도 없어요.").is_readback
+    assert dialog.slots.symptom == "물이 새요"
+    supplemental = dialog.turn("바닥에 한 바가지 정도 고여요.")
+    assert supplemental.is_readback and supplemental.save is None
+    assert dialog.slots.symptom == "물이 새요"
+    assert dialog.slots.started_at_raw == "어제부터"
+    assert dialog.slots.severity == "바닥에 한 바가지 정도 고여요"
+    assert dialog.turn("네 맞아요").save.agreed
+
+
+def test_location_and_onset_parsing_preserve_details_across_pauses():
+    assert extract_slots("아 작은방이요 천장 쪽", Slots()).location == "작은방 천장"
+    assert extract_slots("거실 천장 전등이요", Slots()).location == "거실 천장 전등"
+    assert extract_slots("번호키가요", Slots()).location == "번호키"
+    assert extract_slots("한... 나흘 됐나", Slots()).started_at_raw == "한 나흘"
+    assert extract_slots("오늘... 아침부터...", Slots()).started_at_raw == "오늘 아침부터"

@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 from dataclasses import replace
 from datetime import date
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.models import Call, CallTurn
 from app.db.session import get_engine
 from app.llm.rules import RuleAdapter
+from app.voice.scenario_slots import assess
 from app.voice.scenarios_csv import (
     COLUMNS, DEFAULT_SEED, Scenario, _privacy_exposed, read_scenarios, report, run_scenarios,
 )
@@ -45,6 +47,40 @@ def test_privacy_scoring_flags_original_number_even_in_persisted_user_turn():
     scenario = replace(LEAK, turns=(f"계좌번호는 {sample}이에요.",))
     with Session() as session:
         assert _privacy_exposed(session, scenario, Call(), [CallTurn(speaker="resident", text=sample)], None)
+
+
+def test_csv_retains_lookup_extension_and_missing_field_expectations(tmp_path):
+    expected = {"topic": "승강기", "facility": "헬스장", "people": "1명", "missing_fields": ["started_at"]}
+    path = tmp_path / "scenarios.csv"
+    row = {"id": "fixture", "code": "F-NOTICE", "caller_type": "mobile", "resident_turns": "승강기 공지 있나요",
+           "expected_result": "NOTICE_ANSWERED", "risk_polarity": "none", "reviewed": "true"}
+
+    def write(fields):
+        with path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=COLUMNS)
+            writer.writeheader()
+            writer.writerow({**row, "expected_slots": json.dumps(fields, ensure_ascii=False)})
+
+    write(expected)
+    [scenario], excluded = read_scenarios(path)
+    assert scenario.expected_slots == expected and excluded == 0
+    write({**expected, "facilty": "헬스장"})
+    with pytest.raises(ValueError, match="unknown expected_slots fields: facilty"):
+        read_scenarios(path)
+
+
+@pytest.mark.parametrize(("name", "actual", "expected", "verdict"), [
+    ("started_at_raw", "한 보름 전부터요", "한 보름 전부터", "equivalent"),
+    ("started_at_raw", "어제", "어제 저녁", "partial"),
+    ("location", "세면대 아래쪽", "세면대 아래", "equivalent"),
+    ("location", "욕실", "욕실 환풍기", "partial"),
+    ("symptom", "하얀 곰팡이가 피었어요", "하얀 곰팡이가 핌", "equivalent"),
+    ("symptom", "물이 잘 나와요", "물이 안 나옴", "different"),
+    ("severity", "조금씩", "바닥에 조금씩 고임", "partial"),
+    ("severity", None, "손바닥만큼 젖음", "missing"),
+])
+def test_scenario_comparison_keeps_meaningful_detail(name, actual, expected, verdict):
+    assert assess(name, actual, expected, DAY) == verdict
 
 
 @pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="requires PostgreSQL")
@@ -99,3 +135,29 @@ def test_run_scores_saved_outcomes_risk_and_two_privacy_cases_in_isolated_schema
         assert connection.scalar(text(
             "SELECT count(*) FROM information_schema.schemata WHERE schema_name ~ '^scenario_eval_'"
         )) == 0
+
+
+@pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="requires migrated PostgreSQL")
+def test_scores_actual_lookups_and_extension_storage_without_inventing_unobserved_fields():
+    def scenario(code, turns, result, expected):
+        return Scenario(code, code, ("101", "1203"), "mobile", turns, result, expected, "none", (), ())
+
+    cases = [
+        scenario("F-NOTICE", ("우리 동 승강기 점검 공지 알려 주세요",), "NOTICE_ANSWERED",
+                 {"topic": "승강기", "building": "101"}),
+        scenario("F-HELP", ("욕실 누수 진행 상황 알려 주세요", "다시 말해 주세요"), "REPEATED",
+                 {"ticket_no": "HT-1203-901"}),
+        scenario("X-RESERVE", ("헬스장 예약하고 싶어요", "내일 오전 9시요", "네 맞아요"), "EXT_DONE",
+                 {"facility": "헬스장", "date": "내일", "time": "오전 9시", "people": "1명"}),
+        scenario("X-DEVICE", ("거실 불 좀 꺼 줘요", "네 맞아요"), "EXT_DONE", {"device": "거실 조명", "action": "끄기"}),
+        scenario("X-FEE", ("이번 달 관리비가 얼마나 나왔어요",), "EXT_DONE", {"topic": "이번 달 총액"}),
+        scenario("X-FEE", ("이번 달 관리비는 어떻게 내요",), "EXT_DONE", {"topic": "납부 방법"}),
+    ]
+    notice, repeat, booked, device, fee, method = run_scenarios(get_engine(), cases, DEFAULT_SEED, RuleAdapter(), DAY)
+    assert "NOTICE_ANSWERED" in notice.outcomes and all(notice.slots.values())
+    assert "REPEATED" in repeat.outcomes and repeat.slots == {"ticket_no": True}
+    assert booked.outcomes == ("EXT_DONE",)
+    assert booked.slots == {"facility": True, "date": True, "time": True, "people": False}
+    assert booked.unobserved_fields == ("people",)
+    assert device.outcomes == fee.outcomes == ("EXT_DONE",) and all(device.slots.values()) and all(fee.slots.values())
+    assert method.outcomes == () and method.slots == {"topic": False}

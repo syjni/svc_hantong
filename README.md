@@ -75,6 +75,20 @@ docker compose run --rm -e LLM_PROVIDER=rule maintenance pytest -q
 
 같은 슬롯을 두 차례 물어도 확인할 수 없으면 마지막 답변을 미확인 발화로 저장할 준비를 하고 다음 슬롯을 묻는다. 최종 접수는 `NEEDS_INFO`로 저장한다. 담당자 화면의 접수 상세에서 슬롯별 원문을 볼 수 있다.
 
+### 가상 발신번호 전화 시연
+
+```powershell
+docker compose build app
+docker compose run --rm maintenance python -m seed
+docker compose run --rm maintenance python -m app.voice.text_simulator --mock-phone completed --from-number 02-0000-1203 --demo
+docker compose run --rm maintenance python -m app.voice.text_simulator --mock-phone completed --lookup-demo
+docker compose run --rm maintenance python -m app.voice.text_simulator --mock-phone no-answer --guard-demo hazard
+```
+
+`010-0000-1203`과 `02-0000-1203`은 같은 가상 세대다. 첫 명령으로 앱을 빌드하고 시드를 적용한 뒤, 집 전화 발신 시연으로 누수를 접수한다. 이 접수의 방문 일정을 담당자 화면에서 저장한 다음 조회 시연을 실행하면 같은 접수의 일정을 안내한다. 공지 본문과 시작 시간을 수정하면 다음 조회에 반영된다. 접수·방문 문자는 모두 세대 휴대폰에 대한 모의 발송으로 표시된다.
+
+대본 옵션 없이 실행하면 직접 발화를 입력할 수 있다. 확인 단계에서 `[1]`과 `[2]`는 터치톤 입력이다. `[인식 실패]`를 연속으로 두 번 입력하면 상담원에게 인계한다. `--mock-phone`에는 `completed`, `no-answer`, `busy`, `failed`를 지정할 수 있다. 담당자의 **통화 인계 및 연락 요청**에서 대상, 요약, 모의 연결 결과와 연락 필요 여부를 확인한다. 가상 미등록 번호의 인계는 **미등록 발신**으로 표시한다. 요약 문자 처리 결과는 `call_turn`의 `transfer_result` 이벤트에 저장된다. 가상 번호와 로컬 규칙으로 실행하며, 실제 전화망이나 문자 업체에 요청하지 않는다.
+
 ## 브라우저 음성 통화
 
 ```powershell
@@ -136,7 +150,11 @@ docker compose run --rm -T --volume "${kit}:/scenario-input:ro" maintenance pyth
 
 친구 데이터가 준비되면 `data` 폴더를 같은 위치에 마운트하고 `--include-unreviewed` 대신 `--seed-dir /scenario-input`을 쓴다. 기본 평가 대상은 `reviewed=true` 행이다. `--seed-dir`의 공지와 접수 CSV를 같은 형식으로 읽고, 기준일은 공지와 상대 날짜 채점에 사용한다. 기본은 규칙 기반이며, 기존 OpenAI 설정을 활용하려면 `--provider hybrid`를 지정한다.
 
-평가용 PostgreSQL 스키마는 실행마다 새로 만들고 종료 시 롤백한다. 시나리오 간 접수도 격리하고 문자는 모의 채널만 사용한다. 위험 미탐은 긍정 사례에서 통화 중 해당 위험 인계가 기록되지 않은 경우다. 오인계는 부정·안전 사례에 위험 인계가 기록된 경우다. 개인정보는 해당 시나리오에서 마스킹 전 번호나 다른 세대의 가상 전화번호·접수번호·조회 응답이 남았는지 확인한다. 대응 사례가 없는 지표는 미평가로 표시한다.
+검수본 126건을 시연 모델로 평가할 때는 `--provider hybrid --reference-date 2026-12-10 --reference-time 09:00`을 지정한다. 공지 주제와 조회한 접수번호는 실제 조회 기록에서, 시설·날짜·기기 등은 저장된 요청에서 채점한다. 결과에 없는 값은 불일치로 집계하고 `관찰값 없음`으로 표시한다. 모델 오류 횟수에는 시연과 같은 대체 응답으로 이어간 호출도 포함한다.
+
+평가용 PostgreSQL 스키마는 실행마다 새로 만들고 종료 시 롤백한다. 시나리오 간 접수도 격리하고 문자는 모의 채널만 사용한다. 위험 미탐은 긍정 사례에서 통화 중 해당 유형의 위험 인계가 기록되지 않은 경우다. 오인계는 부정·안전 사례에 위험 인계가 기록된 경우다. 개인정보는 해당 시나리오에서 마스킹 전 번호나 다른 세대의 가상 전화번호·접수번호·조회 응답이 남았는지 확인한다. 대응 사례가 없는 지표는 미평가로 표시한다.
+
+A/S 위치·증상·발생 시점·정도에는 같은 뜻의 표현을 인정한다. 설비나 시각 등 기대한 구체 정보가 없으면 일치로 세지 않는다. `정상 저장`, `정상 저장 및 필수 4항목 일치`, 전체 기대 슬롯 일치를 따로 집계하고 기존 채점 점수도 남긴다.
 
 ## 위험 인계와 개인정보 거절
 
@@ -194,7 +212,7 @@ docker compose run --rm -e LLM_PROVIDER=rule maintenance python -m app.voice.tex
 docker compose run --rm -T -e LLM_PROVIDER=rule maintenance python -m app.voice.text_simulator --lookup-demo
 ```
 
-시뮬레이터의 기본 가상 발신번호는 101동 1203호의 `010-0000-1203`이다. 촬영 대본의 주방 누수 일정을 듣고 싶으면 먼저 `--demo`로 접수하고, 담당자 상세에서 12월 12일 14:00으로 저장한다. 공지에는 갱신 시각을 한국 시간으로 읽어 주고, 해당 공지가 없거나 `.env`의 `NOTICE_STALE_HOURS`(기본 24시간)를 넘기면 관리사무소 연결을 제안한다. 입주민이 동의하면 연결 요청을 기록한다.
+시뮬레이터의 기본 가상 발신번호는 101동 1203호의 `010-0000-1203`이다. 촬영 대본의 주방 누수 일정을 듣고 싶으면 먼저 `--demo`로 접수하고, 담당자 상세에서 12월 12일 14:00으로 저장한다. 공지는 갱신 시각과 설정된 시작·종료 시각을 한국 시간으로 읽어 준다. 해당 공지가 없거나 `.env`의 `NOTICE_STALE_HOURS`(기본 24시간)를 넘기면 관리사무소 연결을 제안한다. 입주민이 동의하면 연결 요청을 기록한다.
 
 ## 촬영용 전체 데모
 

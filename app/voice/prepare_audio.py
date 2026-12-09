@@ -1,5 +1,5 @@
 from app.dialog.state_machine import FAREWELL, GREETING, LEAK_LOCATION, PARTIAL_RECEIPT, QUESTIONS
-from app.dialog.templates import ASK_FURTHER_HELP, BUTTON_CONFIRMATION
+from app.dialog.templates import ASK_FURTHER_HELP, BUTTON_CONFIRMATION, URGENT_HANDOFF_RECORDED
 from app.safety.hazards import hazard_rules
 from app.safety.privacy import ADDRESS_CONFIRMATION, privacy_rules
 from app.voice.extensions import FIXED_PROMPTS
@@ -18,7 +18,7 @@ def fixed_sentences() -> set[str]:
         GREETING, FAREWELL, LEAK_LOCATION, OFFER_DECLINED_REPLY, RESUME_AFTER_DENIAL, PARTIAL_RECEIPT, BUTTON_CONFIRMATION,
         ADDRESS_CONFIRMATION, RESUME_REGISTERED, RECENT_NOT_FOUND,
         FILLER, LUNA_WAIT, TRY_AGAIN, INVALID_AUDIO, TAKE_YOUR_TIME,
-        "지금 관리사무소로 연결해 드릴게요.", "지금 상담원께 연결해 드릴게요.",
+        "지금 관리사무소로 연결해 드릴게요.", "지금 상담원께 연결해 드릴게요.", URGENT_HANDOFF_RECORDED,
         "이번 요청은 처리가 끝났어요.", "집 안에서 불편한 곳이 있으면 말씀해 주세요.",
         "어느 부분을 고칠까요?", "접수됐어요.", "더 도와드릴 일 있으세요?",
         ASK_FURTHER_HELP,

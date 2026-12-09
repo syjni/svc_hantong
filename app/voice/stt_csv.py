@@ -34,12 +34,26 @@ class MeasuredAdapter:
         self.adapter = adapter
         self.uses_llm = getattr(adapter, "uses_llm", False)
         self.error: AdapterError | None = None
+        self.calls = 0
+        self.errors = 0
 
     def interpret(self, state, utterance, slots, recent_turns):
+        return self._measure(self.adapter.interpret, state, utterance, slots, recent_turns)
+
+    @property
+    def correct_extension(self):
+        rewrite = getattr(self.adapter, "correct_extension", None)
+        if rewrite is None:
+            return None
+        return lambda kind, utterance: self._measure(rewrite, kind, utterance)
+
+    def _measure(self, operation, *args):
+        self.calls += int(self.uses_llm)
         try:
-            return self.adapter.interpret(state, utterance, slots, recent_turns)
+            return operation(*args)
         except AdapterError as exc:
             self.error = exc
+            self.errors += 1
             raise
 
 

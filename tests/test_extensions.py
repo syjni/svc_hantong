@@ -15,6 +15,7 @@ from app.dialog.korean import spoken_won
 from app.dialog.plate import parse_plate
 from app.dialog.schedule import spoken_clock, spoken_date
 from app.dialog.state_machine import Dialog
+from app.dialog.templates import URGENT_HANDOFF_RECORDED
 from app.llm.rules import RuleAdapter
 from app.main import app
 from app.staff.tickets import staff_db
@@ -151,7 +152,7 @@ def test_risk_mixed_with_facility_request_takes_priority(context, during_booking
     call = new_call(context)
     if during_booking:
         call.receive(BOOK)
-    assert "관리사무소로 연결해 드릴게요" in call.receive(f"{BOOK} 그런데 집에서 가스 냄새가 나요.")
+    assert URGENT_HANDOFF_RECORDED in call.receive(f"{BOOK} 그런데 집에서 가스 냄새가 나요.")
     assert not call.can_receive_dtmf and requests(context, call) == []
     with context[0]() as db:
         urgent = db.scalar(select(Ticket).where(Ticket.call_id == call.call_id))
@@ -173,7 +174,7 @@ def test_facility_fallback_correction_is_called_once_and_rechecked_for_risk(cont
     call.receive("예약해 주세요.")
     assert model.calls == 1
     assert call.hazards.pending.rule.id == "gas_leak"
-    assert "관리사무소로 연결해 드릴게요" in call.receive("네.")
+    assert URGENT_HANDOFF_RECORDED in call.receive("네.")
     assert model.calls == 1 and requests(context, call) == []
 
 
@@ -256,7 +257,7 @@ def test_service_date_alias_does_not_replace_actual_details(context):
 def test_service_with_gas_smell_hands_off_without_request(context):
     call = new_call(context)
     call.receive(SERVICE)
-    assert "관리사무소로 연결" in call.receive("욕실 청소요. 그런데 집에서 가스 냄새가 나요.")
+    assert URGENT_HANDOFF_RECORDED in call.receive("욕실 청소요. 그런데 집에서 가스 냄새가 나요.")
     assert not call.can_receive_dtmf and requests(context, call) == []
 
 
@@ -307,7 +308,7 @@ def test_prohibited_device_control_has_no_writes(context, speech):
 def test_device_actuation_never_overrides_a_hazard(context):
     call = new_call(context)
     call.receive("거실 불 꺼 줘.")
-    assert "관리사무소로 연결" in call.receive("거실 불 꺼 줘. 집에서 가스 냄새가 나요.")
+    assert URGENT_HANDOFF_RECORDED in call.receive("거실 불 꺼 줘. 집에서 가스 냄새가 나요.")
     assert not call.can_receive_dtmf and requests(context, call) == []
     assert device_state(context, "living_room_light") is None
 
@@ -350,7 +351,7 @@ def test_fee_respects_period_and_current_month_correction(fee_home):
 def test_fee_is_not_read_when_a_hazard_requires_handoff(fee_home):
     call = new_call(fee_home)
     answer = call.receive("관리비 얼마예요? 지금 집에서 가스 냄새가 나요.")
-    assert "관리사무소로 연결" in answer and "십오만" not in answer
+    assert URGENT_HANDOFF_RECORDED in answer and "십오만" not in answer
 
 
 @pytest.mark.parametrize(("speech", "plate"), [
@@ -404,7 +405,7 @@ def test_vehicle_asks_for_missing_date_then_rereads_correction(context):
 def test_vehicle_risk_overrides_registration(context):
     call = new_call(context)
     call.receive(VEHICLE)
-    assert "관리사무소로 연결" in call.receive("네. 그런데 주방에서 가스 냄새가 나요.")
+    assert URGENT_HANDOFF_RECORDED in call.receive("네. 그런데 주방에서 가스 냄새가 나요.")
     assert not call.can_receive_dtmf and requests(context, call) == []
 
 

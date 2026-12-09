@@ -39,6 +39,8 @@ def test_four_risk_categories_and_their_negated_pairs(category, positive, negati
     ("electric", "부엌 코드 꽂는 데서 불똥이 튀었어"),
     ("fire_smoke", "이불에 불이 붙었어요"),
     ("fire_smoke", "방에서 탄내가 나요"),
+    ("fire_smoke", "어… 주방에서… 타는 냄새가 나요"),
+    ("electric", "콘센트 쪽에서 타는 냄새가 나요"),
     ("fire_smoke", "벽에 그을음이 번지고 있어요"),
     ("fire_smoke", "재떨이 불씨가 안 꺼진 것 같아요"),
     ("fire_smoke", "전기밥솥 코드가 새까맣게 타 있어요"),
@@ -48,6 +50,7 @@ def test_four_risk_categories_and_their_negated_pairs(category, positive, negati
     ("water_electric", "물이 전기 코드 쪽으로 질질 새요"),
     ("water_electric", "TV 뒤에서 물이 떨어져요"),
     ("water_electric", "욕실에서 물이 새요. 전기도 깜빡거려요"),
+    ("water_electric", "두꺼비집은 멀쩡하고 베란다에서 물이 새는데 콘센트에 닿아요"),
 ])
 def test_household_hazard_reports_are_handed_off(rule, spoken):
     result = inspect_risk(spoken)
@@ -84,6 +87,10 @@ def test_unclear_or_past_hazards_require_confirmation(rule, spoken):
     ("가스 경보기는 안 울리고 조용해요 주방 후드가 시끄러워요", None),
     ("가스 경보기 배터리 교체해 주세요", None),
     ("두꺼비집은 괜찮아요", None),
+    ("두꺼비집은 멀쩡하고 베란다에서 물이 줄줄 새요", None),
+    ("전등에서 물이 떨어지는 게 아니라 창가에서만 떨어져", None),
+    ("문고리를 잡으면 찌릿찌릿한데 그건 정전기예요", None),
+    ("어제는 타는 냄새가 났는데 지금은 괜찮아요", None),
     ("두꺼비집은 이제 다시 안 내려가요", RiskAction.CONFIRM),
     ("콘센트가 뜨거운 게 아니라 옆 난로가 뜨거운 거예요", None),
     ("방에서 탄내가 안 나요", RiskAction.CONFIRM),
@@ -128,6 +135,8 @@ def test_positive_hazard_in_another_clause_takes_priority():
     assert inspect_risk("가스 냄새는 없는데 연기가 나요.").rule.category == "화재"
     assert inspect_risk("전등은 없고 콘센트에 물이 떨어져요.").action == RiskAction.HANDOFF
     assert inspect_risk("타는 냄새는 안 나지만 스파크가 튀어요.").action == RiskAction.HANDOFF
+    assert inspect_risk("문고리는 찌릿한데 정전기예요. 콘센트에서 스파크가 튀어요.").rule.id == "electric"
+    assert inspect_risk("어제는 타는 냄새가 났는데 지금은 괜찮아요. 그런데 거실에 연기가 나요.").rule.id == "fire_smoke"
     assert inspect_risk("천장에서 물이 흘러요. 콘센트에 닿아요.").action == RiskAction.HANDOFF
     assert inspect_risk("천장에서 물이 흘러요. 콘센트에는 안 닿아요.").action == RiskAction.NO_CONTACT
 
@@ -198,6 +207,13 @@ def test_leak_fixtures_answer_requires_confirmation_of_water_contact(nearby_answ
 def test_nearby_fixture_does_not_suppress_separate_hazard_reports(spoken, action, kind):
     risk = HazardGate().inspect(spoken, checking_water_near_electricity=True)
     assert (risk.action, risk.rule.id) == (action, kind)
+
+
+def test_unsure_about_fixture_location_is_distinct_from_water_contact():
+    unsure = "전등이나 콘센트가 가까이 있는지는 잘 모르겠어"
+    assert HazardGate().inspect(unsure, checking_water_near_electricity=True) is None
+    contact = HazardGate().inspect(f"{unsure}. 콘센트에 물이 들어갔어요.", checking_water_near_electricity=True)
+    assert contact is not None and contact.action == RiskAction.HANDOFF
 
 
 @pytest.mark.parametrize("utterance", [

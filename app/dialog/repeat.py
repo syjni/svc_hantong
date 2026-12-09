@@ -1,6 +1,8 @@
 import re
 
-from app.dialog.templates import BUTTON_CONFIRMATION, NOTICE_INTRO, RECEIPT_INTRO
+from app.dialog.templates import (
+    BUTTON_CONFIRMATION, NOTICE_INTRO, RECEIPT_INTRO, URGENT_AGENT_HANDOFF_RECORDED, URGENT_HANDOFF_RECORDED,
+)
 
 REQUEST = re.compile(
     r"(?:(?:네|예|아)[,\s]*)?"
@@ -23,7 +25,7 @@ def asks_to_repeat(text: str, *, last_prompt: str) -> bool:
 
 def repeat_prompt(text: str, count: int, *, safety: bool = False) -> str:
     if safety:
-        return text.removesuffix(" 지금 관리사무소로 연결해 드릴게요.")
+        return text.removesuffix(f" {URGENT_HANDOFF_RECORDED}").removesuffix(f" {URGENT_AGENT_HANDOFF_RECORDED}")
     if text in SHORT_QUESTIONS:
         return SHORT_QUESTIONS[text][min(count - 1, 1)]
     sentences = SENTENCE_END.split(text)
