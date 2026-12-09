@@ -42,8 +42,8 @@
 .call .fs-toggle { background: var(--c-surface-sunk); padding: 3px; gap: 0; border: 0; }
 .call .fs-toggle button { min-width: 56px; min-height: 56px; padding: 0; }
 .call .fs-toggle button:nth-child(1) { font-size: 20px; }
-.call .fs-toggle button:nth-child(2) { font-size: 25px; }
-.call .fs-toggle button:nth-child(3) { font-size: 30px; }
+.call .fs-toggle button:nth-child(2) { font-size: 22.5px; }
+.call .fs-toggle button:nth-child(3) { font-size: 25px; }
 .call .fs-toggle button:hover:not([aria-pressed="true"]) { background: white; }
 .phone {
   display: flex;

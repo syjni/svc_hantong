@@ -1,5 +1,10 @@
 # 개발 기록
 
+## 2026-12-09 KST · 입주민 글자 크기 조정
+
+- app/static/app.css와 tokens.css에 기본 배율 100%·112.5%·125%를 반영했다. app/voice/static/call.css에서 선택 버튼의 예시 글자도 20·22.5·25px로 맞췄다. 저장된 단계 번호는 유지한다.
+- Chrome에서 네 가지 창 크기로 본문 20·22.5·25px, 전화 걸기 24·27·30px와 새로고침 후 설정 유지를 확인했다. 모의 통화 6개 상태의 180개 조합을 다시 검증하고 qa_app/resident/ 캡처를 갱신했다. pytest -rs 228 passed.
+
 ## 2026-12-09 KST · 입주민 통화 화면과 전체 화면 비율 검토
 
 - app/voice/templates/call.html, app/voice/static/call.css, app/voice/static/call.js에서 단색 웜 그레이 바탕에 기존 세이지 털 공을 배치했다. 눈이 달린 얼굴을 한통 자막 프로필로도 사용한다. 얼굴과 전화 걸기는 같은 발신 함수를 사용하고 연결 준비부터 중복 발신을 막는다. DECISIONS.md에 적용 범위를 기록했다.

@@ -9,8 +9,8 @@
 /* ── 기본 ───────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; }
 html { font-size: 100%; -webkit-text-size-adjust: 100%; }
-html[data-fs="1"] { font-size: 125%; }
-html[data-fs="2"] { font-size: 150%; }
+html[data-fs="1"] { font-size: 112.5%; }
+html[data-fs="2"] { font-size: 125%; }
 body {
   margin: 0; background: var(--c-bg); color: var(--c-ink);
   font-family: var(--font); font-size: var(--fs-body); line-height: var(--lh); font-weight: var(--fw);
