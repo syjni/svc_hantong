@@ -30,7 +30,7 @@ voice = ["supertonic>=1,<3", "faster-whisper>=1.2,<2", "websockets>=14,<17"]
 include = ["app*", "seed*", "rules"]
 
 [tool.setuptools.package-data]
-app = ["templates/*.html", "templates/partials/*.html", "static/*.css", "static/*.js", "static/fonts/*"]
+app = ["templates/*.html", "templates/partials/*.html", "static/*.css", "static/*.js", "static/fonts/*", "static/brand/*.png"]
 "app.staff" = ["templates/*.html", "templates/partials/*.html", "static/*.css", "static/*.js"]
 "app.voice" = ["templates/*.html", "static/*.js", "static/*.css", "static/assets/*.webp"]
 seed = ["data/*.csv"]

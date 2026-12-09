@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ {'home':'입주민 홈', 'tickets':'접수 내역', 'detail':'접수 확인', 'bookings':'예약·신청 내역', 'notices':'공지'}[section] }} · 한통</title>
+{% include "partials/brand-head.html" %}
   <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="{{ url_for('shared_static', path='resident.css') }}">
@@ -42,7 +43,7 @@
 {% endmacro %}
 {% macro topline() %}
   <header class="topline">
-    <div class="brand"><span class="brand__dot"></span>한통</div>
+    <div class="brand"><img class="brand__icon" src="/static/brand/icon-64.png" alt="" width="28" height="28">한통</div>
     {{ settings_button() }}
   </header>
 {% endmacro %}

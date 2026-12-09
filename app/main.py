@@ -2,6 +2,7 @@ import os
 import secrets
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -33,6 +34,11 @@ app.include_router(extensions.router)
 app.mount("/call/static", StaticFiles(directory=browser.DIRECTORY / "static"), name="call_static")
 app.include_router(browser.router)
 app.include_router(home.router)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> RedirectResponse:
+    return RedirectResponse("/static/brand/favicon-32.png")
 
 
 @app.get("/health")

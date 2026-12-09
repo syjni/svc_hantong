@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>한통 전화</title>
+{% include "partials/brand-head.html" %}
   <link rel="stylesheet" href="{{ url_for('shared_static', path='tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('shared_static', path='app.css') }}">
   <link rel="stylesheet" href="{{ url_for('shared_static', path='resident.css') }}">
@@ -17,7 +18,7 @@
   <div class="call__wrap">
     <header class="topline">
       <h1 class="brand">
-        <span class="brand__dot" aria-hidden="true"></span><span class="brand__name">한통</span>
+        <img class="brand__icon" src="/static/brand/icon-64.png" alt="" width="28" height="28"><span class="brand__name">한통</span>
         {% if complex_name %}<span class="brand__sep" aria-hidden="true">·</span><span>{{ complex_name }}</span>{% endif %}
       </h1>
       {{ settings_button() }}

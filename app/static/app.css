@@ -45,6 +45,7 @@ a:hover { color: var(--c-sage-700); }
 /* ── 브랜드 ───────────────────────────── */
 .brand { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-1); font-weight: var(--fw-strong); font-size: var(--fs-sm); color: var(--c-ink); text-decoration: none; min-width: 0; }
 .brand__dot { width: 0.625rem; height: 0.625rem; border-radius: 50%; background: var(--c-wine); flex: none; }
+.brand__icon { border-radius: 7px; vertical-align: middle; flex: none; }
 .brand__name { font-weight: var(--fw-heavy); }
 .brand__sep { color: var(--c-ink-2); }
 
