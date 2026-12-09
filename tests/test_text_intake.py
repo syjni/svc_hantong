@@ -83,6 +83,22 @@ def test_repeat_keeps_pending_question_and_direct_handoff_saves_partial(sessions
         assert db.get(Call, outside.call_id).transfer_target == "agent"
 
 
+def test_named_receipt_number_repeat_reads_the_saved_number(sessions):
+    runtime = new_call(sessions)
+    runtime.start()
+    for spoken in DEMO_UTTERANCES:
+        receipt = runtime.receive(spoken)
+    assert runtime.saved is not None
+    number = receipt.split(" 다시 한 번, ", 1)[0].removeprefix("접수됐어요. ")
+    assert number.startswith("접수번호는 ")
+    assert runtime.receive("접수번호 다시 말해 주세요") == f"접수됐어요. {number}"
+    assert runtime.reply_slow
+    assert runtime.receive("네, 접수 번호를 다시 알려 주세요.") == number
+    assert runtime.reply_slow
+    with sessions() as db:
+        assert db.scalars(select(Ticket.ticket_no).where(Ticket.call_id == runtime.call_id)).all() == [runtime.saved.ticket_no]
+
+
 def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions, monkeypatch):
     monkeypatch.setenv("NOTICE_STALE_HOURS", "24")
     adapter = CountingAdapter()
@@ -120,17 +136,28 @@ def test_callback_reads_own_appointment_fresh_notice_and_offers_handoff(sessions
     assert runtime.receive("전에 그거 또 그래요.") == "지난번 주방 누수 건 말씀이세요?"
     assert runtime.receive("네.") == "주방 누수 건은 12월 12일 오후 2시에 방문 예정이에요."
     with sessions.begin() as db:
-        db.get(Notice, notice_id).body = "방금 수정한 점검 공지입니다."
+        db.get(Notice, notice_id).body = "방금 수정한 점검 공지입니다. 1층에서 기다려 주세요."
     assert runtime.receive("최신 공지 알려 주세요.") == (
-        "공지를 읽어 드릴게요. 방금 수정한 점검 공지입니다. 12월 8일 오후 1시에 올라온 공지예요."
+        "공지를 읽어 드릴게요. 방금 수정한 점검 공지입니다. 1층에서 기다려 주세요. "
+        "12월 8일 오후 1시에 올라온 공지예요."
+    )
+    assert runtime.receive("다시 말해 주세요") == (
+        "방금 수정한 점검 공지입니다. 1층에서 기다려 주세요. 12월 8일 오후 1시에 올라온 공지예요."
     )
     with sessions.begin() as db:
         db.get(Notice, notice_id).updated_at = NOW - timedelta(days=2)
     assert runtime.receive("승강기 공지 있나요?") == (
         "마지막 공지가 2일 전이라 지금과 다를 수 있어요. "
-        "공지를 읽어 드릴게요. 방금 수정한 점검 공지입니다. "
+        "공지를 읽어 드릴게요. 방금 수정한 점검 공지입니다. 1층에서 기다려 주세요. "
         "12월 6일 오후 1시에 올라온 공지예요. 관리사무소로 연결해 드릴까요?"
     )
+    stale_repeat = (
+        "마지막 공지가 2일 전이라 지금과 다를 수 있어요. "
+        "방금 수정한 점검 공지입니다. 1층에서 기다려 주세요. "
+        "12월 6일 오후 1시에 올라온 공지예요. 관리사무소로 연결해 드릴까요?"
+    )
+    assert runtime.receive("다시 말해 주세요") == stale_repeat
+    assert runtime.receive("뭐라고요?") == stale_repeat
     missing_notice = "소독 관련 공지는 아직 없어요. 관리사무소로 연결해 드릴까요?"
     assert runtime.receive("소독 공지 있나요?") == missing_notice
     assert runtime.receive("아니요, 괜찮아요.") == "알겠어요. 더 도와드릴 일 있으세요?"

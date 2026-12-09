@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.actions.deadline import korean_datetime
 from app.db.models import Household, Notice, Ticket
+from app.dialog.templates import NOTICE_INTRO
 from app.llm.rules import LOCATIONS, PROBLEMS
 
 LookupKind = Literal["status", "notice", "recent"]
@@ -124,7 +125,7 @@ def notice_reply(
         missing = f"{topic} 관련 공지는 아직 없어요." if topic else "아직 올라온 공지가 없어요."
         return f"{missing} 관리사무소로 연결해 드릴까요?", "office"
     updated = notice.updated_at or notice.created_at
-    message = f"공지를 읽어 드릴게요. {notice.body.strip()}"
+    message = f"{NOTICE_INTRO} {notice.body.strip()}"
     if not message.endswith((".", "!", "?", "。", "！", "？")):
         message += "."
     if updated is None:

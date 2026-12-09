@@ -7,6 +7,8 @@ from app.dialog.slots import Slots
 FURTHER_HELP = "더 도와드릴 일 있으세요?"
 ASK_FURTHER_HELP = "어떤 걸 도와드릴까요?"
 BUTTON_CONFIRMATION = "맞으면 1번, 아니면 2번을 눌러 주세요."
+NOTICE_INTRO = "공지를 읽어 드릴게요."
+RECEIPT_INTRO = "접수됐어요."
 
 REPORTED_ENDINGS = (
     ("샙니다", "샌다고"),
@@ -80,7 +82,7 @@ def receipt_confirmation(ticket_no: str, due_date: date, *, sms: bool = True) ->
     deadline = with_particle(f"{due_date.month}월 {due_date.day}일", "이에요", "예요")
     sms_notice = " 문자로도 보내 드릴게요." if sms else ""
     return (
-        f"접수됐어요. {receipt}{sms_notice} "
+        f"{RECEIPT_INTRO} {receipt}{sms_notice} "
         "담당자가 확인해서 방문 일정을 알려 드릴게요. "
         f"하자보수 처리 기한은 {deadline}. {FURTHER_HELP}"
     )

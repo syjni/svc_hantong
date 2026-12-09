@@ -174,7 +174,7 @@ class CallRuntime:
     def decide(self, raw: str) -> InputDecision | None:
         self.dialog.llm_called = False
         self.dialog.last_intent = None
-        if self._last_prompt and asks_to_repeat(raw):
+        if self._last_prompt and asks_to_repeat(raw, last_prompt=self._last_prompt):
             self._repeat_count += 1
             text = repeat_prompt(self._last_prompt, self._repeat_count, safety=self._last_prompt_safety)
             return InputDecision(Turn(text), raw.strip(), log_state="REPEAT", repeat=True)

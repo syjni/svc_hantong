@@ -8,28 +8,32 @@ from pydantic import BaseModel
 
 from app.safety.config import compact, load_rules
 
-CLAUSE_BREAK = re.compile(r"[,.!?;\n。！？]+|(?:지만|는데|으나)\s*")
-CONTRAST_CLAUSES = re.compile(r"([,.!?;\n。！？]+|(?:는데|지만|으나|(?:(?<=아니)|(?<=[없않]))고)\s*)")
-EXPLICIT_DENIAL = re.compile(r"(?:안(?:나|났|보이|튀|새|타|닿|있|들어가)|(?:지|진|지는)않|없|아니)$")
+CLAUSE_BREAK = re.compile(r"[,.!?;\n。！？]+|(?:지만|는데(?!도)|으나|(?<=말랐)고)\s*")
+CONTRAST_CLAUSES = re.compile(r"([,.!?;\n。！？]+|(?:는데(?!도)|지만|으나|(?:(?<=아니)|(?<=[없않]))고)\s*)")
+EXPLICIT_DENIAL = re.compile(r"(?:안(?:나|났|보이|튀|새|타|닿|있|들어가|울|내려|붙|젖)|(?:지|진|지는)않|없|아니)$")
 DIRECT_DENIAL = re.compile(
     r"(?:은|는|이|가|도|에|에는|전혀|아직|지금|물)*"
-    r"(?:안(?:나|났|보이|튀|새|타|닿|있|들어가)|(?:나|보이|새|닿)?(?:지|진|지는)않|없|아니고?)$"
+    r"(?:안(?:나|났|보이|튀|새|타|닿|있|들어가|울|내려|붙|젖)|(?:나|보이|새|닿|울리|내려가|붙|젖)?(?:지|진|지는)않|없|아니고?)$"
 )
 WATER_WORD = re.compile(r"(?<![가-힣])물(?:이|은|도|을|에|과|까지|만)?(?![가-힣])")
 WATER_CONTACT = re.compile(r"닿|들어|떨어|흘러|고였|젖")
-WATER_FLOW = re.compile(r"누수|새|샌|샜|샙|떨어|흘러|고였")
+DRIED_AFTER_CONTACT = re.compile(
+    r"(?:고였|젖었)다가.*(?:지금|이제)[은는]?(?:다)?(?:말랐(?:어요|습니다|네요)?|말라(?:요|있어요)?)$"
+)
+WATER_FLOW = re.compile(r"누수|새(?:$|[요서고는어네지게])|샌|샜|샙|떨어|흘러|고였")
 WATER_FLOW_DENIAL = re.compile(
     r"안(?:새|샜|떨어|흘러)|(?:새|떨어지|흐르)(?:지|진|지는|지도)않|누수(?:가|는|도)?(?:없|아니)"
 )
 NEGATION = re.compile(
-    r"(?:안(?:나|났|닿|보이|보여|튀|느껴|새|샜|타|들어|있|생겼|떨어|흘러)|"
+    r"(?:안(?:나|났|닿|보이|보여|튀|느껴|새|샜|타|들어|있|생겼|떨어|흘러|울|내려|붙|젖)|"
     r"(?:지|진|지는|지도)않|없|아니(?:에요|예요|야|고|라는|라고)|못(?:느껴|봤|보))"
 )
 UNCERTAIN_NEGATION = re.compile(r"(?:않|안|없|아니).{0,16}(?:않|안|없|아니)|는지|모르")
 LEADING_REJECTION = re.compile(r"^\s*(?:아니요|아뇨|아니)(?=\s|,|$)[\s,]*")
 SILENT_WATER_NEGATION = (
     "안닿", "닿지않", "닿지는않", "없", "안들어", "들어가지않",
-    "안떨어", "떨어지지않", "안흘러", "흘러가지않", "새지않", "접촉하지않",
+    "안떨어", "떨어지지않", "안흘러", "흘러가지않", "안새", "안샜", "새지않", "접촉하지않",
+    "안젖", "젖지않", "깜빡이지않", "깜빡거리지않",
 )
 CONFIRMED_NEGATION = re.compile(
     r"(?:네|예|응)?(?:안(?:나요|났어요|보여요|닿아요|튀어요|새요)|없어요|없습니다)"
@@ -56,6 +60,9 @@ class HazardRule(BaseModel):
     confirmation: str | None
     candidate_question: str
     message: str
+    regex_patterns: tuple[str, ...] = ()
+    contextual_fixtures: tuple[str, ...] = ()
+    candidate_patterns: tuple[str, ...] = ()
     variants: tuple[str, ...] = ()
     similar_to: tuple[str, ...] = ()
 
@@ -127,28 +134,42 @@ def _matches(clause: str, water_context: bool, *, direct_denial: bool = False) -
     hits: list[tuple[int, int, HazardRule, bool]] = []
     for rule in hazard_rules():
         if rule.require_any:
+            mentions_water = _mentions_water(clause, rule)
+            has_water = water_context or mentions_water
+            water_variant = not has_water and any(compact(term) in text for term in rule.variants)
+            dried = bool(DRIED_AFTER_CONTACT.search(text))
             locations = [
-                (match.start(), match.end(), rule, False)
+                (match.start(), match.end(), rule, water_variant or dried)
                 for term in rule.require_any
                 for match in re.finditer(re.escape(compact(term)), text)
             ]
-            if locations and (water_context or _mentions_water(clause, rule)):
+            if locations and (has_water or water_variant):
                 hits.extend(locations)
+            elif (
+                has_water and (WATER_CONTACT.search(text) or (mentions_water and WATER_FLOW.search(text)))
+                and any(compact(term) in text for term in rule.contextual_fixtures)
+            ):
+                hits.append((0, len(text), rule, dried))
             continue
+        patterns = tuple(re.escape(compact(term)) for term in rule.patterns) + rule.regex_patterns
         hits.extend(
             (match.start(), match.end(), rule, False)
-            for term in rule.patterns
-            for match in re.finditer(re.escape(compact(term)), text)
+            for pattern in patterns
+            for match in re.finditer(pattern, text)
         )
         exact = {(start, end) for start, end, matched, _ in hits if matched.id == rule.id}
         variants = {
             (match.start(), match.end())
-            for term in rule.variants
+            for term in (*rule.variants, *rule.candidate_patterns)
             for match in re.finditer(re.escape(compact(term)), text)
         }
         for term in rule.similar_to:
             variants.update(_similar_spans(text, compact(term)))
-        hits.extend((start, end, rule, True) for start, end in variants - exact)
+        hits.extend(
+            (start, end, rule, True)
+            for start, end in variants
+            if not any(exact_start == start and end <= exact_end for exact_start, exact_end in exact)
+        )
 
     hits.sort(key=lambda hit: (hit[0], -hit[1], hit[3]))
     decisions = []

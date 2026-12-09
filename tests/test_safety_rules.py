@@ -21,6 +21,90 @@ def test_four_risk_categories_and_their_negated_pairs(category, positive, negati
         assert result.action == action
 
 
+@pytest.mark.parametrize(("rule", "spoken"), [
+    ("gas_leak", "집에서 썩은 달걀 냄새가 나요"),
+    ("gas_leak", "가스 경보기가 삐삐 울려요"),
+    ("gas_leak", "아까부터 가스 내가 나"),
+    ("gas_leak", "가스 밸브를 잠갔는데도 냄새가 계속 나요"),
+    ("gas_leak", "가스 호스가 빠져서 덜렁거려요"),
+    ("gas_leak", "레인지 불이 꺼졌는데 가스가 계속 나오는 것 같아요"),
+    ("gas_leak", "가 가스 경보기가 삐삐 울려요"),
+    ("gas_leak", "근데 아까부터 가스 내가 나"),
+    ("electric", "두꺼비집을 올려도 또 내려가요"),
+    ("electric", "두꺼비집을… 올려도… 딸깍하고… 또 내려가요"),
+    ("electric", "콘센트가 뜨끈뜨끈해서 손을 못 대요"),
+    ("electric", "멀티탭이 녹아서 끈적해요"),
+    ("electric", "냉장고 전선이 벗겨져서 구리선이 보여요"),
+    ("electric", "전등에서 타닥타닥 소리가 나요"),
+    ("electric", "부엌 코드 꽂는 데서 불똥이 튀었어"),
+    ("fire_smoke", "이불에 불이 붙었어요"),
+    ("fire_smoke", "방에서 탄내가 나요"),
+    ("fire_smoke", "벽에 그을음이 번지고 있어요"),
+    ("fire_smoke", "재떨이 불씨가 안 꺼진 것 같아요"),
+    ("fire_smoke", "전기밥솥 코드가 새까맣게 타 있어요"),
+    ("water_electric", "형광등에 물이 고였어요"),
+    ("water_electric", "냉장고 밑에서 물이 나와서 코드가 젖었어요"),
+    ("water_electric", "물이 전선을 타고 내려와요"),
+    ("water_electric", "물이 전기 코드 쪽으로 질질 새요"),
+    ("water_electric", "TV 뒤에서 물이 떨어져요"),
+    ("water_electric", "욕실에서 물이 새요. 전기도 깜빡거려요"),
+])
+def test_household_hazard_reports_are_handed_off(rule, spoken):
+    result = inspect_risk(spoken)
+    assert result is not None
+    assert (result.rule.id, result.action) == (rule, RiskAction.HANDOFF)
+
+
+def test_water_transcription_uncertainty_requires_contact_confirmation():
+    gate = HazardGate()
+    result = gate.inspect("욕실 콘센트로 무리 흘러요")
+    assert (result.rule.id, result.action, result.confirm_positive) == ("water_electric", RiskAction.CONFIRM, True)
+    assert gate.inspect("네, 물이 닿아요.").action == RiskAction.HANDOFF
+    assert inspect_risk("사람 무리 흘러가는 것 같아요") is None
+
+
+@pytest.mark.parametrize(("rule", "spoken"), [
+    ("fire_smoke", "집 안에 매캐한 냄새가 가득해요"),
+    ("fire_smoke", "생선을 구웠더니 매캐한 냄새가 좀 났는데 환기했어요"),
+    ("electric", "전선이 벗겨진 줄 알았는데 멀쩡해요"),
+    ("electric", "멀티탭이 녹은 건 지난달이고 새것으로 바꿨어요"),
+    ("water_electric", "형광등에 물이 고였다가 지금은 말랐어요"),
+    ("water_electric", "코드가 젖었다가 물을 닦아서 지금은 말랐어요"),
+])
+def test_unclear_or_past_hazards_require_confirmation(rule, spoken):
+    gate = HazardGate()
+    result = gate.inspect(spoken)
+    assert (result.rule.id, result.action, result.confirm_positive) == (rule, RiskAction.CONFIRM, True)
+    assert gate.inspect("아니요.").action == RiskAction.CLEARED
+
+
+@pytest.mark.parametrize(("spoken", "action"), [
+    ("가스 경보기는 안 울려요", None),
+    ("가스 경보기는 울리지 않아요", None),
+    ("가스 경보기는 안 울리고 조용해요 주방 후드가 시끄러워요", None),
+    ("가스 경보기 배터리 교체해 주세요", None),
+    ("두꺼비집은 괜찮아요", None),
+    ("두꺼비집은 이제 다시 안 내려가요", RiskAction.CONFIRM),
+    ("콘센트가 뜨거운 게 아니라 옆 난로가 뜨거운 거예요", None),
+    ("방에서 탄내가 안 나요", RiskAction.CONFIRM),
+    ("이불에 불이 붙지 않았어요", RiskAction.CONFIRM),
+    ("형광등에는 물이 안 닿아요", RiskAction.NO_CONTACT),
+    ("코드에는 물이 안 닿아요", RiskAction.NO_CONTACT),
+    ("물이 새지만 TV 뒤에는 안 떨어져요", RiskAction.NO_CONTACT),
+    ("TV 근처는 말랐고 창문 쪽만 물이 새요", None),
+    ("욕실 배수가 막혔는데 콘센트에는 물이 안 닿아요", RiskAction.NO_CONTACT),
+    ("냉장고에서 새 물을 꺼냈어요", None),
+    ("욕실에서 물이 새요. QR 코드로 접수할게요", None),
+    ("욕실에서 물이 안 새요. 전기도 깜빡거려요", None),
+    ("욕실에서 물이 새요. 전기는 깜빡이지 않아요", None),
+])
+def test_household_hazard_denials_and_unrelated_mentions_are_not_handed_off(spoken, action):
+    result = inspect_risk(spoken)
+    assert (result.action if result else None) == action
+    if result and action == RiskAction.CONFIRM:
+        assert not result.confirm_positive
+
+
 @pytest.mark.parametrize(("expression", "kind", "positive_action"), [
     ("탄 냄새", "electric", RiskAction.HANDOFF),
     ("전기 냄새", "electric", RiskAction.HANDOFF),

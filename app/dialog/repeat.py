@@ -1,9 +1,10 @@
 import re
 
-from app.dialog.templates import BUTTON_CONFIRMATION
+from app.dialog.templates import BUTTON_CONFIRMATION, NOTICE_INTRO, RECEIPT_INTRO
 
 REQUEST = re.compile(
     r"(?:(?:네|예|아)[,\s]*)?"
+    r"(?P<receipt>접수\s*번호(?:를|는|도)?\s*)?"
     r"(?:다시\s*(?:한\s*번\s*)?(?:말해|말씀해|알려)\s*(?:주세요|줘요|줘)|다시\s*한\s*번|"
     r"뭐라고요?|못\s*알아들었(?:어요|습니다)|안\s*들려요|천천히\s*말해\s*주세요)"
 )
@@ -15,8 +16,9 @@ SHORT_QUESTIONS = {
 }
 
 
-def asks_to_repeat(text: str) -> bool:
-    return bool(REQUEST.fullmatch(text.strip().rstrip(" .!?。？！…")))
+def asks_to_repeat(text: str, *, last_prompt: str) -> bool:
+    request = REQUEST.fullmatch(text.strip().rstrip(" .!?。？！…"))
+    return request is not None and (not request["receipt"] or last_prompt.startswith(RECEIPT_INTRO))
 
 
 def repeat_prompt(text: str, count: int, *, safety: bool = False) -> str:
@@ -27,14 +29,15 @@ def repeat_prompt(text: str, count: int, *, safety: bool = False) -> str:
     sentences = SENTENCE_END.split(text)
     if text.startswith("안녕하세요, 한빛마을 아파트 생활비서 한통입니다."):
         return "한통이에요. 무엇을 도와드릴까요?" if count == 1 else "무엇을 도와드릴까요?"
-    if text.startswith("접수됐어요."):
+    if sentences[0] == RECEIPT_INTRO:
         return " ".join(sentences[:2] if count == 1 else sentences[1:2]) or sentences[0]
+    warning, intro, notice = text.partition(f"{NOTICE_INTRO} ")
+    if intro and (not warning or warning.startswith("마지막 공지가 ")):
+        return f"{warning}{notice}"
     if sentences[-1] == BUTTON_CONFIRMATION:
         if count == 1:
             return f"{sentences[0]} {' '.join(sentences[-2:])}"
         return f"{sentences[0]} {BUTTON_CONFIRMATION}"
-    if sentences[0] == "공지를 읽어 드릴게요." and len(sentences) > 1:
-        sentences = sentences[1:]
     if len(sentences) <= 1:
         return sentences[0]
     if sentences[-1].endswith("?"):
