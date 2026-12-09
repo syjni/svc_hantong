@@ -1,0 +1,10 @@
+{% extends "home.html" %}
+{% block content %}
+<section class="card">
+  <h1>접수 확인</h1>
+  {{ receipt(ticket) }}
+  {% if ticket.symptom %}<p>{{ ticket.symptom }}</p>{% endif %}
+  <p class="muted">접수번호 {{ ticket.ticket_no }}</p>
+  {% if ticket.received_at %}<p class="muted">접수일 · {{ when(ticket.received_at) }}</p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,138 @@
+"""Read-only pages for residents with a signed household link."""
+import os
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from itsdangerous import BadData, URLSafeTimedSerializer
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from app.actions.deadline import KST, korean_datetime
+from app.actions.extensions import DEVICE_LABELS
+from app.db.models import ExtensionRequest, Facility, Fee, Household, Notice, Ticket, VirtualDevice
+from app.db.session import get_engine
+from app.web_ui import SHARED_TEMPLATES
+
+router = APIRouter(prefix="/home")
+templates = Jinja2Templates(directory=SHARED_TEMPLATES)
+templates.env.globals.update(
+    when=korean_datetime,
+    statuses={"RECEIVED": "접수", "NEEDS_INFO": "확인 중", "SCHEDULED": "방문 예정", "DONE": "완료"},
+    devices={**DEVICE_LABELS, "bedroom_light": "안방 불"},
+)
+HEADERS = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
+COOKIE = "hantong_home"
+LIFETIME = 24 * 60 * 60
+
+
+def signer():
+    secret = os.environ.get("HOME_LINK_SECRET", "").strip()
+    if not secret:
+        raise HTTPException(503, "입주민 링크 설정이 필요해요.", headers=HEADERS)
+    return URLSafeTimedSerializer(secret, salt="resident-home")
+
+
+def home_db():
+    with Session(get_engine()) as db:
+        yield db
+
+
+DB = Annotated[Session, Depends(home_db)]
+
+
+def resident(request: Request, db: DB) -> Household:
+    denied = HTTPException(403, "문자로 받은 링크를 다시 확인해 주세요.", headers=HEADERS)
+    if "token" in request.query_params and request.url.path != "/home":
+        raise denied
+    token = request.query_params.get("token", request.cookies.get(COOKIE))
+    if not token:
+        raise denied
+    try:
+        household_id = signer().loads(token, max_age=LIFETIME)
+    except BadData:
+        raise denied from None
+    home = db.get(Household, household_id)
+    if home is None or home.complex_id is None:
+        raise denied
+    return home
+
+
+Home = Annotated[Household, Depends(resident)]
+
+
+def tickets(home: Household):
+    return select(Ticket).where(Ticket.household_id == home.id).order_by(
+        Ticket.urgent.desc(), Ticket.received_at.desc().nulls_last(), Ticket.id.desc(),
+    )
+
+
+def bookings(home: Household):
+    return (
+        select(ExtensionRequest, Facility.name)
+        .outerjoin(Facility, Facility.code == ExtensionRequest.resource)
+        .where(ExtensionRequest.household_id == home.id,
+               ExtensionRequest.kind.in_(("reservation", "service", "vehicle")))
+        .order_by(ExtensionRequest.created_at.desc(), ExtensionRequest.id.desc())
+    )
+
+
+def notices(home: Household):
+    return select(Notice).where(
+        Notice.complex_id == home.complex_id, Notice.is_active.is_(True),
+        or_(Notice.building.is_(None), Notice.building == home.building),
+    ).order_by(Notice.created_at.desc().nulls_last(), Notice.id.desc())
+
+
+def render(request, section, **context):
+    return templates.TemplateResponse(
+        request=request, name="resident.html" if section == "detail" else "home.html",
+        context={"section": section, **context}, headers=HEADERS,
+    )
+
+
+@router.get("")
+def dashboard(request: Request, db: DB, home: Home):
+    if "token" in request.query_params:
+        response = RedirectResponse("/home", status_code=303, headers=HEADERS)
+        response.set_cookie(
+            COOKIE, request.query_params["token"], path="/home", max_age=LIFETIME,
+            httponly=True, samesite="lax", secure=request.url.scheme == "https",
+        )
+        return response
+    month = datetime.now(KST).date().replace(day=1)
+    return render(
+        request, "home", home=home,
+        tickets=db.scalars(tickets(home).where(Ticket.status != "DONE").limit(3)).all(),
+        bookings=db.execute(bookings(home).limit(3)).all(),
+        equipment=db.scalars(select(VirtualDevice).where(
+            VirtualDevice.household_id == home.id,
+        ).order_by(VirtualDevice.code.desc())).all(),
+        fee=db.scalar(select(Fee).where(Fee.household_id == home.id, Fee.bill_month == month)),
+        notices=db.scalars(notices(home).limit(2)).all(),
+    )
+
+
+@router.get("/tickets")
+def ticket_list(request: Request, db: DB, home: Home):
+    return render(request, "tickets", tickets=db.scalars(tickets(home)).all())
+
+
+@router.get("/tickets/{ticket_id}")
+def ticket_detail(ticket_id: int, request: Request, db: DB, home: Home):
+    ticket = db.scalar(tickets(home).where(Ticket.id == ticket_id))
+    if ticket is None:
+        raise HTTPException(404, "접수 내역을 찾을 수 없어요.", headers=HEADERS)
+    return render(request, "detail", ticket=ticket)
+
+
+@router.get("/bookings")
+def booking_list(request: Request, db: DB, home: Home):
+    return render(request, "bookings", bookings=db.execute(bookings(home)).all())
+
+
+@router.get("/notices")
+def notice_list(request: Request, db: DB, home: Home):
+    return render(request, "notices", notices=db.scalars(notices(home)).all())

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ko" data-fs="0">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ {'home':'입주민 홈', 'tickets':'접수 내역', 'detail':'접수 확인', 'bookings':'예약·신청 내역', 'notices':'공지'}[section] }} · 한통</title>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/home.css">
+  <script defer src="/static/ui.js"></script>
+</head>
+{% macro phone() %}
+<a class="btn btn--call" href="/call">
+  <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6.7 2.5a2 2 0 0 1 2 1.6l.8 3.5a2 2 0 0 1-.6 2L7.3 11a16 16 0 0 0 5.7 5.7l1.5-1.6a2 2 0 0 1 2-.6l3.5.8a2 2 0 0 1 1.5 2v2.2a2 2 0 0 1-2.2 2C10.4 20.7 3.3 13.6 2.5 4.7a2 2 0 0 1 2-2.2Z"/></svg>
+  한통에 전화하기
+</a>
+{% endmacro %}
+{% macro heading(title, path) %}
+<header class="heading">
+  {% if section == 'home' %}
+    <h2>{{ title }}</h2>
+    <a class="more" href="/home/{{ path }}" aria-label="{{ title }} 전체 보기">전체 보기 <span aria-hidden="true">›</span></a>
+  {% else %}
+    <h1>{{ title }}</h1>
+  {% endif %}
+</header>
+{% endmacro %}
+{% macro receipt(item) %}
+<div class="badges">
+  {% if item.urgent %}<span class="badge badge--urgent">긴급</span>{% endif %}
+  <span class="badge badge--{{ {'NEEDS_INFO':'warn','DONE':'done','SCHEDULED':'ok'}.get(item.status,'neutral') }}">{{ statuses.get(item.status, '확인 중') }}</span>
+</div>
+<strong>{{ item.location or '' }} {{ item.defect_type or item.symptom or '관리사무소 접수' }}</strong>
+{% if item.visit_at %}
+  <p class="muted">방문 · {{ when(item.visit_at) }}</p>
+{% elif item.status != 'DONE' %}
+  <p class="muted">방문 일정 미정</p>
+{% endif %}
+{% endmacro %}
+<body>
+<a class="skip-link" href="#main">본문으로 이동</a>
+<div class="wrap">
+  <header class="topline">
+    <div class="brand"><span class="brand__dot"></span>한통</div>
+    <div class="fs-wrap">
+      <span class="fs-toggle__label" id="fs-label">글자 크기</span>
+      <div class="fs-toggle" role="group" aria-labelledby="fs-label">
+        {% for size in ['보통', '크게', '아주 크게'] %}
+          <button type="button" data-fs="{{ loop.index0 }}" aria-label="{{ size }}" title="{{ size }}">가</button>
+        {% endfor %}
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    {% if section == 'home' %}
+      <div class="welcome">
+        <h1><span>{{ home.building }}동 {{ home.unit }}호 님,</span> 안녕하세요</h1>
+        <div class="orb"><img src="/call/static/assets/orb.webp" width="900" height="900" alt=""></div>
+        {{ phone() }}
+      </div>
+    {% else %}
+      <a class="btn btn--primary" href="/home">← 홈으로</a>
+    {% endif %}
+    {% block content %}
+    {% if tickets is defined %}
+    <section class="card">
+      {{ heading('진행 중인 접수' if section == 'home' else '접수 내역', 'tickets') }}
+      <ul role="list">
+      {% for item in tickets %}
+        <li><a class="ticket" href="/home/tickets/{{ item.id }}">{{ receipt(item) }}</a></li>
+      {% else %}
+        <li>아직 {{ '진행 중인 ' if section == 'home' }}접수가 없어요. 불편한 점은 전화로 말씀해 주세요.</li>
+      {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    {% if bookings is defined %}
+    <section class="card">
+      {{ heading('예약·신청 내역', 'bookings') }}
+      <ul role="list">
+      {% for item, facility in bookings %}
+        <li>
+          {% if item.kind == 'reservation' %}
+            <strong>{{ facility or item.resource }} 예약</strong>
+          {% elif item.kind == 'service' %}
+            <strong>생활 서비스 · {{ item.detail or item.resource }}</strong>
+          {% else %}
+            <strong>방문 차량 · {{ item.resource }}</strong>
+          {% endif %}
+          <p class="muted">{{ when(item.scheduled_at, weekday=true, include_time=item.kind == 'reservation') }}</p>
+        </li>
+      {% else %}
+        <li>아직 예약한 내역이 없어요. 전화로 말씀하시면 돼요.</li>
+      {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    {% if section == 'home' %}
+    <section class="card">
+      <h2>우리 집 기기</h2>
+      <ul role="list">
+      {% for device in equipment %}
+        <li class="device">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            {% if device.code == 'boiler' %}
+              <rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 8h3m4 0h3M7 16h10M7 20v2m10-2v2"/>
+            {% elif device.code.endswith('_light') %}
+              <path d="M9 17c0-4-4-4-4-9a7 7 0 1 1 14 0c0 5-4 5-4 9ZM9 20h6m-5 3h4"/>
+            {% else %}<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>{% endif %}
+          </svg>
+          <strong>{{ devices.get(device.code, device.code) }}</strong>
+          <span class="badge {{ 'badge--ok' if device.is_on else 'badge--neutral' }}">{{ '켜짐' if device.is_on else '꺼짐' }}</span>
+        </li>
+      {% else %}
+        <li>아직 등록된 기기가 없어요.</li>
+      {% endfor %}
+      </ul>
+      {% if equipment %}<p class="hint">전화로 '거실 불 꺼 줘'라고 말씀하시면 돼요.</p>{% endif %}
+    </section>
+    <section class="card">
+      <h2>이번 달 관리비</h2>
+      {% if fee %}
+        <div class="bill"><strong class="num">{{ '{:,}'.format(fee.amount) }}원</strong>
+          <span>· {{ fee.due_date.month }}월 {{ fee.due_date.day }}일까지</span></div>
+        {% if fee.paid %}<p>납부 완료</p>{% endif %}
+      {% else %}<p>이번 달 관리비가 아직 나오지 않았어요.</p>{% endif %}
+    </section>
+    {% endif %}
+    {% if notices is defined %}
+    <section class="card">
+      {{ heading('최근 공지' if section == 'home' else '공지 전체 보기', 'notices') }}
+      <ul role="list">
+      {% for notice in notices %}
+        <li>
+          <strong>{{ notice.title }}</strong>
+          {% if notice.created_at %}<p class="muted">{{ when(notice.created_at, include_time=false) }}</p>{% endif %}
+          {% if section == 'notices' %}<p class="notice">{{ notice.body }}</p>{% endif %}
+        </li>
+      {% else %}<li>아직 올라온 공지가 없어요.</li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    {% endblock %}
+    {% if section == 'home' %}{{ phone() }}{% endif %}
+  </main>
+</div>
+</body>
+</html>

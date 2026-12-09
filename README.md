@@ -19,6 +19,18 @@ curl.exe -f http://127.0.0.1:8000/health
 
 `/health`의 정상 응답은 `{"status":"ok"}`다. 기본 포트 8000이 사용 중이면 `.env`의 `APP_PORT`를 바꾸고 변경한 포트로 확인한다. Compose의 기본 DB 설정은 로컬 개발용이다. 다른 DB를 쓸 때는 `DATABASE_URL`에 연결 문자열을 지정한다.
 
+## 입주민 홈 데모
+
+첫 실행 전에 `python -c "import secrets; print(secrets.token_urlsafe(32))"`로 만든 값을 로컬 `.env`의 `HOME_LINK_SECRET`에 넣는다. 키를 비워 두면 홈 접근이 차단된다. 기존 설치에서는 아래 순서로 기본 시드를 적용하고 앱을 다시 띄운다.
+
+```powershell
+docker compose run --rm --build app python -m seed
+docker compose up -d --wait app
+docker compose exec -T app python -m seed.home_link
+```
+
+출력된 `/home?token=…`을 `http://127.0.0.1:8000` 뒤에 붙여 연다. 이 경로는 101동 1203호의 24시간짜리 데모 문자 링크다. 실제 문자는 발송하지 않는다. 링크를 가진 사람은 해당 세대 내역을 볼 수 있으므로 링크나 접근 로그를 공유하지 않는다. 첫 접속 후 브라우저는 홈 전용 쿠키로 목록과 상세를 열고, 통화 후 새로고침하면 변경된 기기 상태가 표시된다.
+
 ## 작업 키트 CSV 불러오기
 
 `notices.csv`, `tickets.csv`, `personas.csv` 등이 들어 있는 폴더의 경로만 지정한다. CSV 파일은 원래 이름과 UTF-8 형식으로 둔다. 키트에서 일부 파일만 받은 경우에도 해당 폴더의 파일을 읽을 수 있다.

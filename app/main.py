@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import home
 from app.db.session import get_engine
 from app.staff import auth, extensions, notices, tickets
 from app.staff.presentation import STAFF_DIRECTORY
@@ -31,6 +32,7 @@ app.include_router(notices.router)
 app.include_router(extensions.router)
 app.mount("/call/static", StaticFiles(directory=browser.DIRECTORY / "static"), name="call_static")
 app.include_router(browser.router)
+app.include_router(home.router)
 
 
 @app.get("/health")
