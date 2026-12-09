@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-fs="0">
+<html lang="ko" data-fs="0"{% if section == 'home' %} class="home"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/home.css">
   <script defer src="/static/ui.js"></script>
+  <script defer src="/static/home.js"></script>
 </head>
 {% macro phone() %}
 <a class="btn btn--call" href="/call">
@@ -37,27 +38,39 @@
   <p class="muted">방문 일정 미정</p>
 {% endif %}
 {% endmacro %}
-<body>
-<a class="skip-link" href="#main">본문으로 이동</a>
-<div class="wrap">
+{% macro topline() %}
   <header class="topline">
     <div class="brand"><span class="brand__dot"></span>한통</div>
-    <div class="fs-wrap">
-      <span class="fs-toggle__label" id="fs-label">글자 크기</span>
-      <div class="fs-toggle" role="group" aria-labelledby="fs-label">
-        {% for size in ['보통', '크게', '아주 크게'] %}
-          <button type="button" data-fs="{{ loop.index0 }}" aria-label="{{ size }}" title="{{ size }}">가</button>
-        {% endfor %}
-      </div>
-    </div>
+    <button class="btn settings-trigger" id="open-settings" type="button" aria-haspopup="dialog" aria-controls="home-settings">
+      <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.6 2.5 2 .9 2.3-1.1 2 3.5-1.8 1.8v2.8l1.8 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.6-2.5-2-.9-2.3 1.1-2-3.5 1.8-1.8v-2.8L3.1 8.8l2-3.5 2.3 1.1 2-.9z"/><circle cx="12" cy="12" r="3"/></svg>
+      설정
+    </button>
   </header>
-  <main id="main">
-    {% if section == 'home' %}
-      <div class="welcome">
-        <h1><span>{{ home.building }}동 {{ home.unit }}호 님,</span> 안녕하세요</h1>
+{% endmacro %}
+<body>
+<a class="skip-link" href="#main">본문으로 이동</a>
+<main id="main" class="wrap">
+  {% if section == 'home' %}
+    <section class="welcome" id="phone" tabindex="-1" aria-labelledby="greeting">
+      {{ topline() }}
+      <div class="intro">
+        <h1 id="greeting"><span>{{ home.building }}동 {{ home.unit }}호 님,</span> 안녕하세요</h1>
         <div class="orb"><img src="/call/static/assets/orb.webp" width="900" height="900" alt=""></div>
-        {{ phone() }}
       </div>
+      {{ phone() }}
+      <button type="button" class="show-info" aria-controls="info">
+        내 접수·예약 보기
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+      </button>
+    </section>
+  {% else %}
+    {{ topline() }}
+  {% endif %}
+  <div class="records" id="info" tabindex="-1">
+    {% if section == 'home' %}
+      <header class="return-bar">
+        <button type="button" class="show-phone" aria-controls="phone">↑ 전화 화면으로</button>
+      </header>
     {% else %}
       <a class="btn btn--primary" href="/home">← 홈으로</a>
     {% endif %}
@@ -142,7 +155,25 @@
     {% endif %}
     {% endblock %}
     {% if section == 'home' %}{{ phone() }}{% endif %}
-  </main>
-</div>
+  </div>
+</main>
+<dialog id="home-settings" aria-labelledby="settings-title">
+  <div class="settings-body">
+    <header class="topline">
+      <h2 id="settings-title">설정</h2>
+      <form method="dialog">
+        <button class="btn settings-close" type="submit" aria-label="설정 닫기" autofocus>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </form>
+    </header>
+    <span id="fs-label">글자 크기</span>
+    <div class="fs-toggle" role="group" aria-labelledby="fs-label">
+      {% for size in ['보통', '크게', '아주 크게'] %}
+        <button type="button" data-fs="{{ loop.index0 }}"><span aria-hidden="true">가</span>{{ size }}</button>
+      {% endfor %}
+    </div>
+  </div>
+</dialog>
 </body>
 </html>
