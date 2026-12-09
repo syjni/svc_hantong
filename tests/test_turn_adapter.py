@@ -15,6 +15,24 @@ from app.llm.rules import RuleAdapter, extract_slots
 from app.voice.runtime import CallRuntime
 
 
+def test_rules_keep_fixture_relation_and_both_leak_severity_details():
+    slots = extract_slots("주방 싱크대 밑에서 물이 조금씩 계속 새요.", Slots())
+    assert slots.location == "주방 싱크대 아래"
+    assert slots.severity == "조금씩 계속"
+    assert extract_slots("현관 그 도어락이 안 열려요.", Slots()).location == "현관 도어락"
+
+
+def test_onset_supports_spoken_month_day_and_the_previous_year():
+    slots = extract_slots("욕실 천장에서 십일월 이십삼일부터 물이 새요.", Slots())
+    assert slots.started_at_raw == "십일월 이십삼일부터"
+    assert started_date(slots.started_at_raw, date(2027, 1, 6)) == (date(2026, 11, 23), False)
+    approx = extract_slots("욕실 천장에서 약 십일월 이십삼일쯤부터 물이 새요.", Slots())
+    assert approx.started_at_raw == "약 십일월 이십삼일쯤부터"
+    assert started_date(approx.started_at_raw, date(2027, 1, 6)) == (date(2026, 11, 23), True)
+    assert started_date("2024년 2월 29일", date(2027, 1, 6)) == (date(2024, 2, 29), False)
+    assert started_date("2월 30일", date(2027, 1, 6)) == (None, False)
+
+
 def test_invalid_json_slot_values_are_not_replayed_or_applied():
     class InvalidOutput:
         def interpret(self, state, utterance, slots, recent_turns):

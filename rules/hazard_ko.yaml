@@ -11,7 +11,7 @@
 
 - id: gas_leak
   category: 가스
-  patterns: [가스 냄새, 가스가 새, 가스 새, 가스가 안 새, 냄새가 이상, 이상한 냄새, LPG, 도시가스]
+  patterns: [가스 냄새, 가스가 냄새, 가스의 냄새, 가스에서 냄새, 가스가 새, 가스 새, 가스가 안 새, 냄새가 이상, 이상한 냄새, LPG, 도시가스]
   require_any: []
   confirmation: 가스 냄새는 안 나시는 거죠?
   candidate_question: 가스 냄새가 난다는 말씀이세요?
@@ -38,7 +38,7 @@
 - id: water_electric
   category: 누수+전기
   patterns: [물, 누수, 물방울, 물이 새, 물이 흘러, 물이 떨어, 물이 안 닿, 물이 닿, 물이 들어, 물 들어]
-  require_any: [콘센트, 전등, 조명, 스위치, 두꺼비집, 멀티탭]
+  require_any: [콘센트, 전등, 조명, 스위치, 두꺼비집, 분전반, 배전반, 차단기, 멀티탭]
   confirmation: null
   candidate_question: 물이 전등이나 콘센트에 닿는다는 말씀이세요?
   message: >-

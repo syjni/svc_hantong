@@ -1,14 +1,17 @@
 import re
 
-from app.dialog.dates import RELATIVE_DAYS
+from app.dialog.dates import MONTH_DAY, RELATIVE_DAYS
 from app.dialog.normalization import ROOMS, normalize_location, severity_from_text
 from app.dialog.slots import Slots
 from app.llm.contracts import ConfirmOutput, DialogState, IntakeOutput, IntentOutput, Output, RecentTurns
 
-LOCATION_PART = r"천장|창틀|창문|바닥|벽|싱크대|세면대|수도꼭지|위(?!치|험|층)|밑|아래"
+LOCATION_PART = (
+    r"천장|창틀|창문|바닥|벽|싱크대(?:\s*배수구)?|세면대|수도꼭지|"
+    r"수도|도어락|도어록|샤워기(?:\s*호스)?|문(?:짝)?(?!제|자|구)|위(?!치|험|층)|밑|아래"
+)
 LOCATIONS = re.compile(
     rf"({ROOMS}|방(?![울문법향금]))"
-    rf"(?:\s*({LOCATION_PART}))?"
+    rf"(?:\s*(?:그\s+)?({LOCATION_PART})(?:\s*(밑|아래))?)?"
 )
 LEAK_VARIANTS = re.compile(r"(?<![가-힣])(?:물이세요|무리\s*새요)(?![가-힣])")
 CORRECTION = re.compile(r"말고|아니라")
@@ -16,7 +19,7 @@ NO_PREFIX = re.compile(r"^아니(?:요)?[,.\s]+")
 TIME = re.compile(
     r"(아들 왔다 간 다음 날|지난주쯤|지난주|한 사나흘(?: 전)?|한 이삼일(?: 전)?|"
     r"\d{4}-\d{2}-\d{2}|(?:약\s*|한\s*)?\d{1,4}\s*일\s*전|"
-    + "|".join(RELATIVE_DAYS)
+    + "|".join((MONTH_DAY.pattern, *RELATIVE_DAYS))
     + r")(?:부터)?"
 )
 SEVERITY = re.compile(r"두 방울씩|조금씩|조금|많이|콸콸")

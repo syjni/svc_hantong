@@ -48,6 +48,25 @@ def test_positive_hazard_in_another_clause_takes_priority():
     assert inspect_risk("천장에서 물이 흘러요. 콘센트에는 안 닿아요.").action == RiskAction.NO_CONTACT
 
 
+@pytest.mark.parametrize("expression", ["가스가 냄새", "가스의 냄새", "가스에서 냄새"])
+def test_gas_odor_accepts_particles_and_preserves_denials(expression):
+    positive = inspect_risk(f"보일러실에서 {expression}가 나요.")
+    assert (positive.rule.id, positive.action) == ("gas_leak", RiskAction.HANDOFF)
+
+    negative = inspect_risk(f"지금은 {expression}가 안 나요.")
+    assert (negative.rule.id, negative.action, negative.confirm_positive) == (
+        "gas_leak", RiskAction.CONFIRM, False,
+    )
+
+
+@pytest.mark.parametrize("fixture", ["분전반", "배전반", "차단기"])
+def test_water_contact_with_distribution_equipment(fixture):
+    wet = inspect_risk(f"복도 {fixture}에 물이 들어갔어요.")
+    assert (wet.rule.id, wet.action) == ("water_electric", RiskAction.HANDOFF)
+    assert inspect_risk(f"복도 {fixture}에는 물이 안 닿아요.").action == RiskAction.NO_CONTACT
+    assert inspect_risk(f"복도 {fixture}가 열려 있어요.") is None
+
+
 @pytest.mark.parametrize(("spoken", "action"), [
     ("주방 천장에서 물이 새요, 전등 바로 옆이에요.", RiskAction.HANDOFF),
     ("천장에서 물이 새는데 전등 쪽이에요.", RiskAction.HANDOFF),
