@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · 한통</title>
+{% include "partials/brand-head.html" %}
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='tokens.css').path }}">
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='app.css').path }}">
+  <link rel="stylesheet" href="{{ url_for('staff_static', path='staff.css').path }}">
+  {% block scripts %}{% endblock %}
+</head>
+<body class="desk">
+  <a class="skip-link" href="#main">본문으로 이동</a>
+  <main class="panel" id="main" tabindex="-1">
+    {% if request.session.get("staff") %}
+      <div class="phead">
+        <div class="page-title">{% block heading %}{% endblock %}</div>
+        {% include "partials/staff-deskbar.html" %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

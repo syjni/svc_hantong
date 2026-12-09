@@ -1,0 +1,74 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-hantong}"
+      POSTGRES_USER: "${POSTGRES_USER:-hantong}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  app:
+    image: hantong-app-app:latest
+    build: .
+    environment: &web_environment
+      WEB_DATABASE_URL: "${WEB_DATABASE_URL:-postgresql+psycopg://db:5432/${POSTGRES_DB:-hantong}}"
+      WEB_DB_KEY: "${WEB_DB_KEY:?Set WEB_DB_KEY in .env}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-rule}"
+      LLM_MODEL: "${LLM_MODEL:-}"
+      LLM_REASONING_EFFORT: "${LLM_REASONING_EFFORT:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      STAFF_PASSWORD: "${STAFF_PASSWORD:-}"
+      STAFF_COOKIE_SECURE: "${STAFF_COOKIE_SECURE:-0}"
+      HOME_LINK_SECRET: "${HOME_LINK_SECRET:?Set HOME_LINK_SECRET in .env}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+      NOTICE_STALE_HOURS: "${NOTICE_STALE_HOURS:-24}"
+      DEEPGRAM_API_KEY: "${DEEPGRAM_API_KEY:-}"
+      BROWSER_STT: "${BROWSER_STT:-auto}"
+      BROWSER_ENDPOINTING_MS: "${BROWSER_ENDPOINTING_MS:-900}"
+      SMS_PROVIDER: "${SMS_PROVIDER:-mock}"
+      SOLAPI_API_KEY: "${SOLAPI_API_KEY:-}"
+      SOLAPI_API_SECRET: "${SOLAPI_API_SECRET:-}"
+      SOLAPI_SENDER: "${SOLAPI_SENDER:-}"
+      PHONE_ACCOUNT_SID: "${PHONE_ACCOUNT_SID:-}"
+      PHONE_AUTH_TOKEN: "${PHONE_AUTH_TOKEN:-}"
+      PHONE_NUMBER: "${PHONE_NUMBER:-}"
+      XDG_CACHE_HOME: /voice-cache
+      SUPERTONIC_CACHE_DIR: /voice-cache/supertonic3
+      HF_HOME: /voice-cache/huggingface
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HUB_DISABLE_XET: "1"
+    volumes:
+      - voice_models:/voice-cache
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  maintenance:
+    profiles: ["maintenance"]
+    image: hantong-app-app:latest
+    environment:
+      <<: *web_environment
+      DATABASE_URL: "${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-hantong}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hantong}}"
+    command: ["alembic", "current"]
+    volumes:
+      - voice_models:/voice-cache
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  voice_models:

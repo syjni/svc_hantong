@@ -1,0 +1,15 @@
+{% macro empty_value() -%}<span class="empty-value">—</span>{%- endmacro %}
+{% macro metric_count(value) -%}
+  <dd class="metric__value"><span class="metric__number{% if not value %} metric__number--zero{% endif %}">{{ value }}</span><small>건</small></dd>
+{%- endmacro %}
+{% macro status(value) -%}
+  {% set variant = {'NEEDS_INFO': 'warn', 'RECEIVED': 'ok', 'SCHEDULED': 'scheduled', 'DONE': 'done'}.get(value, 'neutral') %}
+  <span class="badge badge--{{ variant }}">{{ statuses.get(value, '상태 미확인') }}</span>
+{%- endmacro %}
+{% macro urgent() -%}<span class="badge badge--urgent">긴급</span>{%- endmacro %}
+{% macro residence(home) -%}
+  {% if home %}{{ home.building }}동 {{ home.unit }}호{% else %}{{ empty_value() }}{% endif %}
+{%- endmacro %}
+{% macro ticket_type(ticket) -%}
+  {{- ticket.defect_type or hazards.get(ticket.hazard_type) or empty_value() -}}
+{%- endmacro %}

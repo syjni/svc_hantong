@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko" data-fs="0">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>한통 전화</title>
+{% include "partials/brand-head.html" %}
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='tokens.css').path }}">
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='app.css').path }}">
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='resident.css').path }}">
+  <link rel="stylesheet" href="{{ url_for('call_static', path='call.css').path }}">
+  <script defer src="{{ url_for('shared_static', path='ui.js').path }}"></script>
+  <script type="module" src="{{ url_for('call_static', path='call.js').path }}"></script>
+</head>
+{% from "partials/resident-ui.html" import settings_button, settings_dialog, orb_button with context %}
+<body class="call">
+  <a class="skip-link" href="#main">본문으로 이동</a>
+  <div class="call__wrap">
+    <header class="topline">
+      <h1 class="brand">
+        <img class="brand__icon" src="/static/brand/icon-64.png" alt="" width="28" height="28"><span class="brand__name">한통</span>
+        {% if complex_name %}<span class="brand__sep" aria-hidden="true">·</span><span>{{ complex_name }}</span>{% endif %}
+      </h1>
+      {{ settings_button() }}
+    </header>
+
+    <main class="phone" id="main" data-active="false" data-phase="welcome" tabindex="-1">
+      <header class="call__head">
+        <p class="call__timer" id="call-time" role="timer" aria-label="통화 시간">00:00</p>
+        <p class="call__state" id="status" role="status">{{ '전화 연결 대기' if authenticated else '문자로 받은 입주민 홈 링크를 먼저 열어 주세요.' }}</p>
+      </header>
+
+      <div class="orb" id="call-orb" data-mode="idle">
+        {{ orb_button("한통에게 전화 걸기", disabled=not authenticated) }}
+        <span class="orb__alert" aria-hidden="true">⚠︎</span>
+      </div>
+      <div class="levels" aria-hidden="true"><i></i><i></i><i></i></div>
+      <section class="urgent-card" id="call-urgent" aria-labelledby="call-urgent-title" hidden>
+        <h2 class="badge badge--urgent" id="call-urgent-title">긴급 인계 요청</h2>
+        <p id="call-urgent-message" class="urgent-card__say" aria-live="assertive"></p>
+      </section>
+
+      <section class="conversation" aria-labelledby="conversation-title">
+        <h2 class="sr-only" id="conversation-title">대화 자막</h2>
+        <div class="captions" id="caption" role="log" aria-label="통화 대화" tabindex="0">
+          <div class="caption-empty">
+            <p>무엇을 도와드릴까요?</p>
+            {% if authenticated %}<p>살짝 톡 누르면 전화가 걸려요.</p>{% endif %}
+          </div>
+        </div>
+      </section>
+
+      <section class="note note--ok call-receipt" id="call-receipt" aria-labelledby="call-receipt-title" hidden>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9.5L4 20V5z"/></svg>
+        <div aria-live="polite">
+          <h2 id="call-receipt-title">접수 완료</h2>
+          <p>접수번호 <strong class="num" id="call-receipt-number"></strong></p>
+          <p id="call-receipt-status"></p>
+        </div>
+      </section>
+
+      <div class="confirm-card" id="confirm-heading" hidden>
+        <p role="status">되읽은 내용이 맞나요?</p>
+        <div class="choices">
+          <button type="button" data-answer="1"><strong>1</strong> 맞아요</button>
+          <button type="button" data-answer="2"><strong>2</strong> 고칠게요</button>
+        </div>
+      </div>
+      <div class="call-actions">
+        <details class="call-keypad" id="call-keypad" hidden>
+          <summary class="btn btn--secondary"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor">
+            {% for y in (4, 10, 16) %}{% for x in (4, 10, 16) %}<circle cx="{{ x }}" cy="{{ y }}" r="1.1"/>{% endfor %}{% endfor %}
+          </svg>키패드</summary>
+          <fieldset id="keypad">
+            <legend class="sr-only">접수 내용 확인</legend>
+            <div class="keys">
+              <button class="key" type="button" data-digit="1" aria-label="1 맞아요" disabled>1</button>
+              <button class="key" type="button" data-digit="2" aria-label="2 고칠게요" disabled>2</button>
+              {% for digit in (3, 4, 5, 6, 7, 8, 9, "*", 0, "#") %}
+                <button class="key" type="button" data-digit="{{ digit }}" disabled>{{ digit }}</button>
+              {% endfor %}
+            </div>
+          </fieldset>
+        </details>
+
+        <div class="controls">
+          <button id="start" class="btn btn--call" type="button"{% if not authenticated %} disabled{% endif %}>
+            <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h3.5l2 5-2.5 1.6a11.5 11.5 0 0 0 5.9 5.9l1.6-2.5 5 2V19a2 2 0 0 1-2 2A17 17 0 0 1 3 5.5a2 2 0 0 1 2-2z"/></svg>전화 걸기
+          </button>
+          <button id="end" class="btn call-end" type="button" disabled>
+            <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path transform="rotate(135 12 12)" d="M5 3.5h3.5l2 5-2.5 1.6a11.5 11.5 0 0 0 5.9 5.9l1.6-2.5 5 2V19a2 2 0 0 1-2 2A17 17 0 0 1 3 5.5a2 2 0 0 1 2-2z"/></svg>끊기
+          </button>
+        </div>
+      </div>
+
+      <details class="fold devpanel" id="metrics"{% if request.query_params.get('rec') == '1' %} hidden{% endif %}>
+        <summary>개발자 보기</summary>
+        <div class="fold__body">
+          <p id="engine"></p>
+          <div class="devtable-wrap" tabindex="0" role="region" aria-label="턴별 응답 지연 표">
+            <table>
+              <caption>턴별 응답 지연 (ms)</caption>
+              <thead><tr>
+                <th scope="col">첫 소리</th><th scope="col">본답</th><th scope="col">STT 확정</th>
+                <th scope="col">상태기계/LLM</th><th scope="col">LLM</th><th scope="col">TTS 첫 바이트</th>
+              </tr></thead>
+              <tbody id="timings"></tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+    </main>
+  </div>
+  {{ settings_dialog() }}
+</body>
+</html>

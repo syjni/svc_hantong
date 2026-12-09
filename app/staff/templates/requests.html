@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_labels.html" import residence, empty_value, metric_count %}
+{% block title %}예약·신청{% endblock %}
+{% block heading %}<h1 class="ptitle">예약·신청</h1><span class="count">목록 {{ rows|length }}건</span>{% endblock %}
+{% block content %}
+  <dl class="metrics" aria-label="예약·신청 요약">
+    {% for kind, label in kinds.items() %}
+      <div class="metric"><dt>{{ label }}</dt>{{ metric_count(counts[kind]) }}</div>
+    {% endfor %}
+  </dl>
+  <nav class="chips request-kinds" aria-label="예약·신청 유형">
+    <a class="chip" href="/staff/requests"{% if not selected_kind %} aria-current="page"{% endif %}>전체</a>
+    {% for kind, label in kinds.items() %}
+      <a class="chip" href="/staff/requests?kind={{ kind }}"{% if selected_kind == kind %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="sheet">
+    <table class="requests" aria-label="예약·신청 목록">
+      <thead><tr>{% for label in ["접수 시각", "세대", "유형", "요청 내용", "이용 일정", "문자"] %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for item, home, detail in rows %}
+          <tr>
+            <td>{{ item.created_at|local_time("%m.%d %H:%M") }}</td><td>{{ residence(home) }}</td>
+            <td><strong class="badge badge--ext">{{ kinds[item.kind] }}</strong></td>
+            <td>{{ facilities.get(item.resource, item.resource) }}{% if detail %} · {{ detail }}{% endif %}</td>
+            <td>{{ item.scheduled_at|local_time if item.kind == 'reservation' else item.scheduled_at|local_time('%Y.%m.%d') }}</td>
+            <td>{% if item.sms_status %}<details class="fold"><summary>보낸 문자 · {{ sms_statuses[item.sms_status] }}</summary>
+              <p class="fold__body preserve-lines">{{ item.sms_body }}</p></details>{% else %}{{ empty_value() }}{% endif %}</td>
+          </tr>
+        {% else %}<tr><td colspan="6" class="empty">표시할 요청이 없어요.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock %}

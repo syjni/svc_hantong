@@ -1,0 +1,30 @@
+{% macro settings_button() %}
+<button class="btn call-settings-trigger" id="open-settings" type="button" aria-haspopup="dialog" aria-controls="call-settings">
+  <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.6 2.5 2 .9 2.3-1.1 2 3.5-1.8 1.8v2.8l1.8 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.6-2.5-2-.9-2.3 1.1-2-3.5 1.8-1.8v-2.8L3.1 8.8l2-3.5 2.3 1.1 2-.9z"/><circle cx="12" cy="12" r="3"/></svg>
+  설정
+</button>
+{% endmacro %}
+
+{% macro settings_dialog() %}
+<dialog class="call-settings" id="call-settings" aria-labelledby="call-settings-title">
+  <div class="call-settings__body">
+    <header class="call-settings__head">
+      <h2 id="call-settings-title">설정</h2>
+      <form method="dialog">
+        <button class="btn call-settings__close" type="submit" aria-label="설정 닫기" autofocus>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </form>
+    </header>
+    {% include "partials/fs-toggle.html" %}
+  </div>
+</dialog>
+{% endmacro %}
+
+{% macro orb_button(label, disabled=false) %}
+<button type="button" class="orb__button" aria-label="{{ label }}"{% if disabled %} disabled{% endif %}>
+  <span class="face" aria-hidden="true">
+    <img class="orb__img" src="{{ url_for('call_static', path='assets/orb.webp').path }}" alt="" width="900" height="900" draggable="false">
+  </span>
+</button>
+{% endmacro %}

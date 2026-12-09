@@ -1,0 +1,11 @@
+<header class="deskbar">
+  <a class="brand" href="/staff/tickets"><span class="brand__dot" aria-hidden="true"></span><span class="brand__name">한통</span><span class="brand__sep" aria-hidden="true">·</span><span>{% if complex_name %}{{ complex_name }} {% endif %}관리사무소</span></a>
+  <p class="deskbar__date">{{ today_label }}</p>
+  {% include "partials/staff-tabs.html" %}
+  {% if request.session.get("staff") %}
+    <form action="/staff/logout" method="post" class="header-logout">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="circle" aria-label="로그아웃" title="로그아웃"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5m-1-8h12m-5-5 5 5-5 5"/></svg></button>
+    </form>
+  {% endif %}
+</header>

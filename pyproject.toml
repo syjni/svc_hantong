@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hantong"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "alembic>=1.14,<2",
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "itsdangerous>=2.2,<3",
+    "jinja2>=3.1,<4",
+    "openai>=2,<3",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic>=2.9,<3",
+    "python-multipart>=0.0.20,<1",
+    "pyyaml>=6,<7",
+    "sqlalchemy>=2.0,<2.1",
+    "tzdata>=2024.1",
+    "uvicorn>=0.34,<1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+voice = ["supertonic>=1,<3", "faster-whisper>=1.2,<2", "websockets>=14,<17"]
+
+[tool.setuptools.packages.find]
+include = ["app*", "seed*", "rules"]
+
+[tool.setuptools.package-data]
+app = ["templates/*.html", "templates/partials/*.html", "static/*.css", "static/*.js", "static/fonts/*", "static/brand/*.png"]
+"app.staff" = ["templates/*.html", "templates/partials/*.html", "static/*.css", "static/*.js"]
+"app.voice" = ["templates/*.html", "static/*.js", "static/*.css", "static/assets/*.webp"]
+seed = ["data/*.csv"]
+rules = ["*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

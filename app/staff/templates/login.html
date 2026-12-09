@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}담당자 로그인{% endblock %}
+{% block content %}
+  <section class="wcard login-panel">
+    <h1 class="ptitle">담당자 로그인</h1>
+    {% if error %}<p class="note note--error" role="alert">{{ error }}</p>{% endif %}
+    <form action="/staff/login" method="post" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field">
+        <label for="password">담당자 비밀번호</label>
+        <input class="input" id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="pbtn">로그인</button>
+    </form>
+  </section>
+{% endblock %}

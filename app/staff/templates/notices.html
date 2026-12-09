@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% from "_labels.html" import metric_count, empty_value %}
+{% block title %}공지 관리{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('staff_static', path='notices.js').path }}"></script>{% endblock %}
+{% block heading %}
+  <h1 class="ptitle">공지 관리</h1>
+  <a class="notice-jump pbtn pbtn--line" href="#notice-form">{{ "수정 폼으로" if editing else "공지 작성" }}</a>
+{% endblock %}
+{% macro notice_item(notice) %}
+  {% set variant, label = {"live": ("ok", "게시 중"), "upcoming": ("ext", "게시 예정"), "expired": ("done", "게시 종료"), "private": ("neutral", "비공개")}[states[notice.id]] %}
+  <li class="notice-event">
+    <div class="wcard__head">
+      <div>
+        <div class="badges"><span class="badge badge--{{ variant }}">{{ label }}</span><span class="muted">{{ notice.building ~ "동" if notice.building else "단지 전체" }} · {{ notice.topic }}</span></div>
+        <h3>{{ notice.title }}</h3>
+      </div>
+      <a class="pbtn pbtn--line" href="/staff/notices?edit={{ notice.id }}#notice-form" aria-label="{{ notice.title }} 수정">수정</a>
+    </div>
+    <p class="muted">{{ notice.starts_at|local_time or "즉시 게시" }} <span aria-hidden="true">→</span> {{ notice.ends_at|local_time or "종료 미정" }}</p>
+    <p class="preserve-lines">{{ notice.body }}</p>
+    {% if notice.id in sent %}
+      <details class="fold">
+        <summary>보낸 문자 · 모의 {{ sent[notice.id].total }}세대</summary>
+        <p class="fold__body preserve-lines">{{ sent[notice.id].body }}</p>
+      </details>
+    {% endif %}
+    {% if notice.updated_at %}<small class="muted">최근 수정 {{ modified[notice.id]|local_time }}</small>{% endif %}
+  </li>
+{% endmacro %}
+{% block content %}
+  <dl class="metrics" aria-label="공지 요약">
+    <div class="metric"><dt class="metric__label">게시 중</dt>{{ metric_count(counts.live) }}</div>
+    <div class="metric"><dt class="metric__label">게시 예정</dt>{{ metric_count(counts.upcoming) }}</div>
+    <div class="metric"><dt class="metric__label">전체 공지</dt>{{ metric_count(entries|length) }}</div>
+    <div class="metric"><dt class="metric__label">마지막 수정</dt><dd class="metric__value metric__value--text">{{ modified.values()|max|local_time if modified else empty_value() }}</dd></div>
+  </dl>
+  {% if saved %}
+    <p class="note note--ok" role="status">공지를 저장했어요.{% if notified %} 대상 동에 문자 수신에 동의한 휴대전화가 없어요.{% endif %}</p>
+  {% endif %}
+
+  <div class="dash dash--notices">
+    <div class="stack">
+      <section class="wcard" aria-labelledby="notices">
+        <h2 class="wcard__title" id="notices">동별 오늘 공지</h2>
+        {% for building, notices in today_by_building %}
+          <div class="notice-group">
+            <h3>{{ building ~ "동" if building else "단지 전체" }}</h3>
+            <ul class="notice-timeline" role="list">
+              {% for notice in notices %}{{ notice_item(notice) }}{% endfor %}
+            </ul>
+          </div>
+        {% else %}
+          <p class="muted">오늘 게시되는 공지가 없어요.</p>
+        {% endfor %}
+      </section>
+      <section class="wcard" aria-labelledby="other-notices">
+        <h2 class="wcard__title" id="other-notices">다른 날 공지</h2>
+        <ul class="notice-timeline" role="list">
+          {% for notice in other %}{{ notice_item(notice) }}{% else %}<li class="muted">다른 공지가 없어요.</li>{% endfor %}
+        </ul>
+      </section>
+    </div>
+
+    <section class="wcard" id="notice-form" aria-labelledby="form-title">
+      <h2 class="wcard__title" id="form-title">{{ "공지 수정" if editing else "새 공지" }}</h2>
+      {% if error %}<p class="note note--error" role="alert">{{ error }}</p>{% endif %}
+      <form action="/staff/notices{% if editing %}/{{ editing.id }}{% endif %}" method="post" class="stack" id="notice-editor"
+        data-complex="{{ complex_name }}" data-office="{{ office_phone }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field">
+          <label for="notice-title">제목</label>
+          <input class="input" id="notice-title" name="title" value="{{ form.title }}" maxlength="100" required>
+        </div>
+        <div class="field">
+          <label for="body">내용</label>
+          <textarea class="input" id="body" name="body" rows="4" maxlength="2000" required>{{ form.body }}</textarea>
+        </div>
+        <div class="form-columns">
+          <div class="field">
+            <label for="topic">종류</label>
+            <select class="input" id="topic" name="topic" required>
+              <option value="">선택</option>
+              {% for topic in topics %}
+                <option value="{{ topic }}"{% if form.topic == topic %} selected{% endif %}>{{ topic }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="building">대상 동</label>
+            <select class="input" id="building" name="building">
+              <option value="">단지 전체</option>
+              {% for building in buildings %}
+                <option value="{{ building }}"{% if form.building == building %} selected{% endif %}>{{ building }}동</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="form-columns dates">
+          <div class="field">
+            <label for="starts">게시 시작 (선택)</label>
+            <input class="input" id="starts" name="starts_at" type="datetime-local" value="{{ form.starts_at }}">
+          </div>
+          <div class="field">
+            <label for="ends">게시 종료 (선택)</label>
+            <input class="input" id="ends" name="ends_at" type="datetime-local" value="{{ form.ends_at }}">
+          </div>
+        </div>
+        <div class="checks">
+          <label class="check">
+            <input type="checkbox" name="is_active" value="true"{% if form.is_active %} checked{% endif %}>
+            공지 공개
+          </label>
+          {% if not editing %}
+            <label class="check">
+              <input type="checkbox" name="notify_residents" value="true" aria-describedby="notice-sms-help"{% if form.notify_residents %} checked{% endif %}>
+              입주민에게 알림
+            </label>
+          {% endif %}
+        </div>
+        {% if not editing %}
+          <p class="muted" id="notice-sms-help">대상 동에서 문자 수신에 동의한 세대에 모의 문자를 남겨요.</p>
+        {% endif %}
+        <div class="form-buttons">
+          <button type="submit" class="action">{{ "수정 저장" if editing else "공지 등록" }}</button>
+          {% if editing %}<a class="pbtn pbtn--line" href="/staff/notices">취소</a>{% endif %}
+        </div>
+      </form>
+      <section class="stack preview" aria-labelledby="notice-preview-title">
+        <h3 class="wcard__title" id="notice-preview-title">미리보기</h3>
+        <div class="phone-say">
+          <div><h4>전화로 읽힐 문장</h4><p id="notice-phone-preview" class="preserve-lines">내용을 입력하면 표시돼요.</p></div>
+        </div>
+        <div class="sms">
+          <h4>문자 문구</h4>
+          <p class="sms__bubble preserve-lines" id="notice-text-preview">제목을 입력하면 표시돼요.</p>
+          {% if editing %}<small class="muted">공지를 처음 등록할 때만 문자로 알릴 수 있어요.</small>{% endif %}
+        </div>
+      </section>
+    </section>
+  </div>
+{% endblock %}

@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% from "_labels.html" import status, urgent, residence, ticket_type, empty_value %}
+{% block title %}접수 상세{% endblock %}
+{% block heading %}
+  <a class="back-link" href="/staff/tickets"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>접수 목록</a>
+  <h1 class="ptitle"><span class="num">{{ ticket.ticket_no }}</span> <span aria-hidden="true">·</span> {{ residence(home) }}</h1>
+  <div class="badges detail-badges">
+    {% if ticket.urgent %}{{ urgent() }}{% else %}{{ status(ticket.status) }}{% endif %}
+  </div>
+{% endblock %}
+{% block content %}
+  {% if ticket.urgent %}
+    <section class="banner" aria-labelledby="urgent-type">
+      <h2 id="urgent-type">긴급 · {{ hazards.get(ticket.hazard_type, "위험 유형 확인 필요") }}</h2>
+      {% if ticket.received_at or call %}
+        <p class="banner__text">{% if ticket.received_at %}{{ urgency[0] }}{% endif %}{% if call %}{% if ticket.received_at %} · {% endif %}{{ urgency[1] }}{% endif %}</p>
+      {% endif %}
+    </section>
+  {% endif %}
+  {% if saved %}<p class="note note--ok" role="status">방문 일정을 저장했어요.</p>{% endif %}
+
+  <div class="dash dash--detail">
+    <div class="stack">
+      {% if ticket.urgent %}
+        <section class="wcard wcard--urgent" aria-labelledby="urgent-response">
+          <h2 class="wcard__title" id="urgent-response">긴급 대응</h2>
+          {% if call %}
+            <p><strong>{{ urgency[1] }}</strong>{% if call.transfer_target in transfer_targets %} · {{ transfer_targets[call.transfer_target] }}{% endif %}</p>
+          {% else %}
+            <p>연결 기록 {{ empty_value() }}</p>
+          {% endif %}
+          {% for line in urgent_details %}<p>{{ line }}</p>{% endfor %}
+          {% if not urgent_details and ticket.symptom %}<p>위험 발화 · {{ ticket.symptom }}</p>{% endif %}
+        </section>
+      {% endif %}
+      <section class="wcard" aria-labelledby="intake-info">
+        <h2 class="wcard__title" id="intake-info">접수 정보</h2>
+        <dl class="data-grid" aria-label="접수 요약">
+          <div><dt>문제 유형</dt><dd>{{ ticket_type(ticket) }}</dd></div>
+          <div><dt>위치</dt><dd>{{ ticket.location or empty_value() }}</dd></div>
+          <div><dt>접수 시각</dt><dd>{{ ticket.received_at|local_time or empty_value() }}</dd></div>
+          {% if ticket.severity %}<div><dt>정도</dt><dd>{{ ticket.severity }}</dd></div>{% endif %}
+          {% if ticket.started_at_raw or ticket.started_at %}<div><dt>시작 시점</dt><dd>{{ ticket.started_at_raw or ticket.started_at }}</dd></div>{% endif %}
+          {% if ticket.hazard_nearby %}<div><dt>가까운 전기 설비</dt><dd>{{ ticket.hazard_nearby }}</dd></div>{% endif %}
+          {% set assignee = demo_assignee(ticket, home) %}
+          {% if assignee %}<div><dt>담당자</dt><dd>{{ assignee }}</dd></div>{% endif %}
+        </dl>
+        {% if first_statement %}
+          <h2 class="wcard__title" id="details">입주민이 한 말</h2>
+          <blockquote class="quote">{{ first_statement }}</blockquote>
+        {% endif %}
+        <dl class="data-grid{% if not first_statement %} case-notes{% endif %}">
+          {% if ticket.symptom and not (ticket.urgent and not urgent_details) %}<div class="full"><dt>접수한 증상</dt><dd>{{ ticket.symptom }}</dd></div>{% endif %}
+          {% if confirmation_turns %}
+            <div class="full">
+              <dt>되읽기 중 답변과 정정</dt>
+              <dd><ul class="plain-list" role="list">
+                {% for turn in confirmation_turns %}<li>{{ turn.text }}</li>{% endfor %}
+              </ul></dd>
+            </div>
+          {% endif %}
+          {% if not ticket.urgent %}<div><dt>참고용 기한</dt><dd>{{ ticket.due_date.strftime("%Y.%m.%d") }}</dd></div>{% endif %}
+          <div class="full"><dt>세대 연락처 (가상)</dt>
+            <dd class="contact-line">
+              {% if contact %}{{ contact }} <a class="pbtn pbtn--line" href="tel:{{ contact }}">전화하기</a>
+              {% else %}{{ empty_value() }}{% endif %}
+            </dd>
+          </div>
+          {% if ticket.access_note %}<div class="full"><dt>방문 요청</dt><dd>{{ ticket.access_note }}</dd></div>{% endif %}
+          {% if ticket.visit_preference %}<div class="full"><dt>선호 시간</dt><dd>{{ ticket.visit_preference }}</dd></div>{% endif %}
+          {% if ticket.staff_note %}<div class="full"><dt>담당자 메모</dt><dd>{{ ticket.staff_note }}</dd></div>{% endif %}
+        </dl>
+        {% if ticket.needs_site_check or ticket.missing_fields %}
+          <p class="follow-up"><strong>추가 확인</strong>
+            {% if ticket.needs_site_check %} · 현장 확인 필요{% endif %}
+            {% for field in ticket.missing_fields or [] %} · {{ slot_names.get(field, field) }}{% endfor %}
+          </p>
+        {% endif %}
+        {% if ticket.unverified_slots %}
+          <h3>미확인 발화 원문</h3>
+          <dl class="data-grid">
+            {% for field, answer in ticket.unverified_slots.items() %}
+              <div><dt>{{ slot_names.get(field, "접수 내용 확인") }}</dt><dd>{{ answer }}</dd></div>
+            {% endfor %}
+          </dl>
+        {% endif %}
+      </section>
+
+      <section class="wcard visit-card" aria-labelledby="visit">
+        <h2 class="wcard__title" id="visit">방문 일정</h2>
+        <p class="muted">{% if ticket.visit_at %}{{ ticket.visit_at|local_time }} · {% endif %}한국 시간</p>
+        {% if error %}<p class="note note--error" role="alert">{{ error }}</p>{% endif %}
+        {% if ticket.status == "DONE" %}
+          <p>처리 완료 · {{ ticket.visit_at|local_time or "일정 기록 없음" }}</p>
+        {% else %}
+          <form action="/staff/tickets/{{ ticket.id }}" method="post" class="stack">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <div class="form-columns">
+              <div class="field">
+                <label for="visit-date">방문 날짜</label>
+                <input class="input" id="visit-date" name="visit_date" type="date" value="{{ visit_date }}" required>
+              </div>
+              <div class="field">
+                <label for="visit-time">방문 시간</label>
+                <input class="input" id="visit-time" name="visit_time" type="time" value="{{ visit_time }}" required>
+              </div>
+            </div>
+            <button type="submit" class="action">일정 저장 및 문자 발송</button>
+          </form>
+        {% endif %}
+      </section>
+      {% if call and call.summary and not ticket.urgent %}
+        <section class="wcard" aria-labelledby="summary">
+          <h2 class="wcard__title" id="summary">인계 기록</h2>
+          <p class="preserve-lines">{{ call.summary }}</p>
+        </section>
+      {% endif %}
+      {% if turns %}
+        <details class="fold transcript">
+          <summary>통화 기록</summary>
+          <ol class="fold__body thread" role="list">
+            {% for turn in turns %}
+              <li class="transcript-bubble bubble {{ 'bubble--user' if turn.speaker == 'resident' else 'bubble--bot' }}" data-speaker="{{ turn.speaker }}">
+                <strong>{{ "입주민" if turn.speaker == "resident" else "한통" }}</strong>
+                <p>{{ turn.text }}</p>
+              </li>
+            {% endfor %}
+          </ol>
+        </details>
+      {% endif %}
+    </div>
+    <aside class="stack">
+      <section class="wcard history" aria-labelledby="ticket-flow">
+        <h2 class="wcard__title" id="ticket-flow">처리 흐름</h2>
+        {% set receipt = messages|selectattr("kind", "equalto", "receipt")|first %}
+        {% set visit_sms = messages|selectattr("kind", "equalto", "visit")|first %}
+        {% macro sms_step(message, label) %}
+          <li class="{{ 'recorded' if message and message.status in ('ACCEPTED', 'SIMULATED') else '' }}">
+            <strong>{{ label }}</strong><time>{{ message.sent_at|local_time if message else "" }}</time>
+            <p>{{ sms_statuses.get(message.status, "상태 미확인") if message else "발송 기록 없음" }}</p>
+          </li>
+        {% endmacro %}
+        <ol class="flow" role="list">
+          <li class="recorded"><strong>접수</strong><time>{{ ticket.received_at|local_time }}</time>
+            <p>{{ residence(home) }} · {{ ticket_type(ticket) }}</p></li>
+          {{ sms_step(receipt, "문자 발송") }}
+          <li class="{{ 'recorded' if ticket.visit_at else '' }}">
+            <strong>일정 확정</strong>
+            <p>{{ "방문 " ~ ticket.visit_at|local_time if ticket.visit_at else "일정 미정" }}</p>
+          </li>
+          {{ sms_step(visit_sms, "일정 문자") }}
+          <li class="{{ 'recorded' if inquiry else '' }}"><strong>재문의</strong><time>{{ inquiry|local_time }}</time>
+            <p>{{ "전화로 처리 현황 조회" if inquiry else "연결된 문의 기록 없음" }}</p></li>
+          {% if ticket.status == "DONE" %}<li class="recorded"><strong>처리 완료</strong><time>{{ ticket.updated_at|local_time }}</time></li>{% endif %}
+        </ol>
+      </section>
+      <section class="wcard" aria-labelledby="sms">
+        <h2 class="wcard__title" id="sms">보낸 문자</h2>
+        {% for message in messages %}
+          <article class="sms">
+            <h3>{{ "접수 문자" if message.kind == "receipt" else "방문 일정 문자" }}</h3>
+            <p><strong>{{ sms_statuses.get(message.status, "상태 미확인") }}</strong>
+              {% if message.sent_at %} · {{ message.sent_at|local_time }}{% endif %}</p>
+            {% if message.body %}<p class="sms__bubble preserve-lines">{{ message.body }}</p>{% endif %}
+            {% if message.status == "SKIPPED" %}<p>등록된 휴대폰이나 문자 안내 정보가 없어요.</p>{% endif %}
+          </article>
+        {% else %}
+          <p>아직 문자 기록이 없어요.</p>
+        {% endfor %}
+      </section>
+
+    </aside>
+  </div>
+{% endblock %}

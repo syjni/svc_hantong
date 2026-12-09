@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% from "_labels.html" import status as status_badge, urgent, residence, ticket_type, empty_value, metric_count %}
+{% block title %}접수 목록{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('staff_static', path='tickets.js').path }}"></script>{% endblock %}
+{% block heading %}
+  <h1 class="ptitle">접수 현황</h1>
+  <span class="count" id="visible-ticket-count">목록 {{ rows|length }}건</span>
+{% endblock %}
+{% macro metric(label, value, path, extra="") %}
+  <div class="metric {{ extra }}">
+    <dt{% if extra == "deadline" %} title="오늘부터 3일 이내에 기한이 되는 미완료 일반 접수"{% endif %}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>{{ label }}</dt>
+    {{ metric_count(value) }}
+  </div>
+{% endmacro %}
+{% block content %}
+  <dl id="ticket-summary" class="metrics" aria-label="접수 요약">
+    {{ metric("긴급", urgent_count, "M10.3 4.4a2 2 0 0 1 3.4 0l8 14a1.7 1.7 0 0 1-1.5 2.6H3.8a1.7 1.7 0 0 1-1.5-2.6zM12 9v5m0 3v.1", "danger") }}
+    {{ metric("확인 필요", state_counts.NEEDS_INFO, "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M12 8v4l3 2") }}
+    {{ metric("오늘 접수", today_count, "M4 4h16l2 10v6H2v-6zM2 14h6l2 3h4l2-3h6M12 6v6m-3-3 3 3 3-3") }}
+    {{ metric("방문 예정", state_counts.SCHEDULED, "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-11 5 2 2 4-4") }}
+    {{ metric("15일 기한 임박", near_count, "M6 3h12M6 21h12M7 3v4l10 10v4M17 3v4L7 17v4", "deadline") }}
+  </dl>
+  <div id="handoff-list"{% if not handoffs %} hidden{% endif %}>
+  {% if handoffs %}
+    <section class="sheet handoffs" aria-labelledby="handoff-heading">
+      <h2 id="handoff-heading">통화 인계 및 연락 요청</h2>
+      <table class="tickets" aria-labelledby="handoff-heading">
+        <thead><tr>{% for heading in ["통화 시각", "세대", "연결 대상", "인계 요약", "연결 결과"] %}<th scope="col">{{ heading }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for call, home, ticket_id, result, callback in handoffs %}
+            <tr class="tcard" data-handoff-call="{{ call.id }}">
+              <td><time>{{ call.started_at|local_time("%m.%d %H:%M") or empty_value() }}</time></td>
+              <td>{% if home %}{{ residence(home) }}{% else %}미등록 발신{% endif %}</td>
+              <td>{{ transfer_targets.get(call.transfer_target, call.transfer_target) }}</td>
+              <td>{% for line in (call.summary or "").splitlines() %}<div>{{ line }}</div>{% endfor %}
+                {% if ticket_id %}<a class="ticket-link" href="/staff/tickets/{{ ticket_id }}">접수 상세</a>{% endif %}
+              </td>
+              <td>{{ result }}{% if callback %} <strong>연락 필요</strong>{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  {% endif %}
+  </div>
+  <div class="filter-bar">
+    <nav class="chips" aria-label="접수 유형 필터">
+      {% for key, label in [("", "전체")] + categories.items()|list %}
+        <a class="chip" href="/staff/tickets?category={{ key }}&amp;status={{ selected_status }}"{% if category == key %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <nav class="chips status-chips" aria-label="접수 상태 필터">
+      {% for value, label in [("", "전체 상태"), ("urgent", "긴급")] + statuses.items()|list %}
+        <a class="chip" href="/staff/tickets?category={{ category }}&amp;status={{ value }}"{% if selected_status == value %} aria-current="page"{% endif %}>
+          {{ label }} {% if not category %}<span data-status-count="{{ value }}">{{ urgent_count if value == "urgent" else state_counts.get(value, total_count) }}</span>{% endif %}
+        </a>
+      {% endfor %}
+    </nav>
+    <form action="/staff/tickets" method="get" class="filter">
+      {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
+      <label class="sr-only" for="status">접수 상태</label>
+      <select class="input" id="status" name="status">
+        {% for value, label in [("", "전체 상태"), ("urgent", "긴급")] + statuses.items()|list %}
+          <option value="{{ value }}"{% if selected_status == value %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button class="circle" type="submit" title="상태 필터 적용" aria-label="상태 필터 적용"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zM13 14h4v6h-4z"/></svg></button>
+    </form>
+    <details class="agenda">
+      <summary id="today-visits-title"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4zM8 3v4m8-4v4M4 10h16"/></svg>오늘 일정</summary>
+      <ul id="today-visits" role="list">
+        {% for starts_at, ticket, home, notice in schedule %}
+          <li><time>{{ starts_at|local_time("%H:%M") }}</time>
+            {% if ticket %}<a href="/staff/tickets/{{ ticket.id }}">{{ residence(home) }} · {{ ticket_type(ticket) }}</a>
+            {% else %}<a href="/staff/notices?edit={{ notice.id }}#notice-form">{{ notice.title }}</a>{% endif %}
+          </li>
+        {% else %}<li>오늘 등록된 일정이 없습니다.</li>{% endfor %}
+      </ul>
+    </details>
+  </div>
+  <p id="ticket-updates" class="sr-only" role="status"></p>
+  <div class="sheet">
+    <table class="tickets" aria-label="접수 내역">
+      <colgroup><col class="when"><col class="unit"><col class="kind"><col><col class="state"><col class="due"><col class="owner"></colgroup>
+      <thead><tr>{% for heading in ["접수 시각", "세대", "유형", "요약", "상태", "기한", "담당"] %}<th scope="col">{{ heading }}</th>{% endfor %}</tr></thead>
+      <tbody id="ticket-rows">
+        {% for ticket, home, timing, urgent_summary in rows %}
+          <tr class="tcard{% if ticket.urgent %} tcard--urgent{% endif %}" data-ticket-id="{{ ticket.id }}">
+            <td><time>{{ ticket.received_at|local_time("%m.%d %H:%M") or empty_value() }}</time>
+              {% if ticket.urgent and ticket.received_at %}<small class="elapsed">{{ timing[0] }}</small>{% endif %}
+            </td>
+            <td>{{ residence(home) }}</td>
+            <td>{{ ticket_type(ticket) }}</td>
+            <td class="description">
+              <a class="ticket-link" href="/staff/tickets/{{ ticket.id }}" aria-label="{{ ticket.ticket_no }} {{ ticket.defect_type or hazards.get(ticket.hazard_type) or '' }} 상세" title="{{ ticket.ticket_no }}{% if urgent_summary or ticket.symptom or ticket.location %} · {{ urgent_summary or ticket.symptom or ticket.location }}{% endif %}">
+                <span class="new-ticket-badge badge badge--ok" hidden>새 접수</span>
+                {% if urgent_summary %}{{ urgent_summary }}{% else %}
+                  {% if ticket.location %}{{ ticket.location }}{% if ticket.symptom or ticket.staff_note %} · {% endif %}{% endif %}
+                  {{ ticket.symptom or ticket.staff_note or (empty_value() if not ticket.location else "") }}
+                {% endif %}
+              </a>
+            </td>
+            <td>{% if ticket.urgent %}{{ urgent() }}{% if ticket.call_id %} <small>{{ timing[1] }}</small>{% endif %}{% else %}{{ status_badge(ticket.status) }}{% endif %}</td>
+            <td>{% if ticket.urgent or ticket.status == "DONE" %}{{ empty_value() }}{% else %}<span class="{{ timing[1] }}">{{ ticket.due_date.strftime("%m.%d") }} · {{ timing[0] }}</span>{% endif %}
+              {% if ticket.visit_at %}<small>방문 {{ ticket.visit_at|local_time("%m.%d %H:%M") }}</small>{% endif %}
+            </td>
+            <td>{{ demo_assignee(ticket, home) or empty_value() }} <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 7 5 5-5 5"/></svg></td>
+          </tr>
+        {% else %}<tr><td colspan="7" class="empty">조건에 맞는 접수가 없습니다.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock %}

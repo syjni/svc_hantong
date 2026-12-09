@@ -1,0 +1,54 @@
+{
+  "date_kst": "2026-12-09",
+  "status": "not_run",
+  "reason": "Official baseline and full pytest were blocked. No validated modifications were made.",
+  "baseline_commit": "57a0882c89805471055ec6dc493cf5435311381e",
+  "after_commit": null,
+  "applied_changes": [],
+  "rolled_back_changes": [],
+  "official_modes": {
+    "rule": {
+      "intent_accuracy": null,
+      "slot_accuracy": null,
+      "clarification_accuracy": null,
+      "risk_recall": null,
+      "risk_false_positives": null,
+      "first_action_accuracy": null,
+      "first_call_completion": null,
+      "notice_time_accuracy": null,
+      "notice_absence_handling": null,
+      "notice_missing_end_handling": null,
+      "notice_conflict_handling": null,
+      "llm_calls_per_turn": null,
+      "text_response_median_ms": null,
+      "text_response_max_ms": null
+    },
+    "rules_then_luna": {
+      "intent_accuracy": null,
+      "slot_accuracy": null,
+      "clarification_accuracy": null,
+      "risk_recall": null,
+      "risk_false_positives": null,
+      "first_action_accuracy": null,
+      "first_call_completion": null,
+      "notice_time_accuracy": null,
+      "notice_absence_handling": null,
+      "notice_missing_end_handling": null,
+      "notice_conflict_handling": null,
+      "llm_calls_per_turn": null,
+      "text_response_median_ms": null,
+      "text_response_max_ms": null
+    }
+  },
+  "presentation_ready": false,
+  "same_data_sha256": {
+    "notices.csv": "7d921a42d606f882d7378b06338536bcfe04823b2fc427564f39783175eb6404",
+    "tickets.csv": "8bbbf7200abd099c6888ef4dbfc05680391152517aff3f7e4a6c921585a631e5",
+    "scenarios.csv": "563ebe28e8819b38995096c33084fe26e3e729646101cb7e70c9729819a6d8a7",
+    "stt_errors.csv": "d318fa8937f34495c31c6912a53ad0b6fee8492c973183c8d407a1b8c8c1d9ce",
+    "risk_terms.csv": "3425484aea9fa36f716cf8e611abba54bd08e96b38c51b0bff04bf8579a46ad1",
+    "life_words.csv": "e05b4482c3fea443c8038fbb69e5d0ae817e927021daf82ed4371b7049404527",
+    "confuse_pairs.csv": "3ff864b0e67a8f13abe4ce6b603616347f04a22f9c669150d81cb24394a4b24a",
+    "personas.csv": "515d1455e2e0c66a9270cb2b710efd23c20563c284deade874c13421fe4ff915"
+  }
+}
