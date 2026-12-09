@@ -1,0 +1,22 @@
+{
+  "name": "hantong-demo",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-09",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "observability": { "enabled": false },
+  "containers": [
+    {
+      "class_name": "HantongContainer",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile" } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "HANTONG", "class_name": "HantongContainer" }]
+  },
+  "exports": {
+    "HantongContainer": { "type": "durable-object", "storage": "sqlite" }
+  }
+}

@@ -48,11 +48,51 @@ def wav_bytes(sample_rate: int = SAMPLE_RATE, *, sample: bytes = bytes(2)) -> by
 
 def test_browser_call_page_and_origin_boundary():
     with TestClient(app, base_url="http://localhost:8000") as client:
-        assert "전화 걸기" in client.get("/call").text
-        assert 'data-digit="1"' in client.get("/call").text and 'data-digit="2"' in client.get("/call").text
+        call_page = client.get("/call").text
+        assert "전화 걸기" in call_page
+        assert 'data-digit="1"' in call_page and 'data-digit="2"' in call_page
+        assert 'src="/call/static/call.js"' in call_page
         assert client.get("/call/static/microphone.js").status_code == 200
         with pytest.raises(WebSocketDisconnect) as rejected:
             with client.websocket_connect("ws://localhost:8000/call/ws", headers={"Origin": "https://example.com"}):
+                pass
+        assert rejected.value.code == 1008
+
+
+def test_browser_call_allows_only_configured_https_origin(monkeypatch):
+    monkeypatch.setenv("HOME_LINK_SECRET", uuid4().hex)
+    monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
+    monkeypatch.setattr(browser, "_run_browser", lambda socket, household_id: None)
+    public_origin = "https://hantong.example.com"
+    public_socket = "wss://hantong.example.com/call/ws"
+    local_origin = "http://localhost:8000"
+    local_socket = "ws://localhost:8000/call/ws"
+    cookie = f"{COOKIE}={signer().dumps(1)}"
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDisconnect) as rejected:
+            with client.websocket_connect(public_socket, headers={"Origin": public_origin, "Cookie": cookie}):
+                pass
+        assert rejected.value.code == 1008
+
+        monkeypatch.setenv("PUBLIC_BASE_URL", public_origin + "/")
+        for url, origin in ((public_socket, public_origin), (local_socket, local_origin)):
+            with client.websocket_connect(url, headers={"Origin": origin, "Cookie": cookie}):
+                pass
+
+        for url, origin in (
+            (public_socket, "http://hantong.example.com"),
+            (public_socket, "https://other.example.com"),
+            (public_socket, "https://["),
+            ("wss://other.example.com/call/ws", "https://other.example.com"),
+            (local_socket, public_origin),
+        ):
+            with pytest.raises(WebSocketDisconnect) as rejected:
+                with client.websocket_connect(url, headers={"Origin": origin, "Cookie": cookie}):
+                    pass
+            assert rejected.value.code == 1008
+
+        with pytest.raises(WebSocketDisconnect) as rejected:
+            with client.websocket_connect(public_socket, headers={"Origin": public_origin}):
                 pass
         assert rejected.value.code == 1008
 

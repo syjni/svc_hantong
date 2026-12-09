@@ -10,7 +10,7 @@ from app.actions.deadline import KST
 from app.db.models import Complex, Fee, Household, Notice, Ticket
 from app.db.session import get_engine
 from app.dialog.state_machine import Dialog
-from app.home import home_db, signer
+from app.home import COOKIE, home_db, signer
 from app.llm.rules import RuleAdapter
 from app.main import app
 from app.voice.runtime import CallRuntime
@@ -57,6 +57,16 @@ def login(client, household_id):
     assert response.status_code == 200 and response.url.path == "/home" and not response.url.query
     assert "no-store" in response.headers["cache-control"]
     return response.text
+
+
+def test_public_resident_link_sets_secure_cookie_behind_http_proxy(homes, monkeypatch):
+    client, _, owner, _, _ = homes
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://hantong.example.com")
+    for host, secure in (("hantong.example.com", True), ("localhost", False)):
+        response = client.get(f"http://{host}/home", params={"token": signer().dumps(owner)}, follow_redirects=False)
+        assert response.status_code == 303 and response.headers["location"] == "/home"
+        resident_cookie = next(cookie for cookie in response.cookies.jar if cookie.name == COOKIE)
+        assert resident_cookie.secure is secure
 
 
 def test_other_household_cannot_read_home_lists_or_ticket(homes):

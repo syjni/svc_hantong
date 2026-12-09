@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_labels.html" import status as status_badge, urgent, residence, ticket_type, empty_value, metric_count %}
 {% block title %}접수 목록{% endblock %}
-{% block scripts %}<script type="module" src="{{ url_for('staff_static', path='tickets.js') }}"></script>{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('staff_static', path='tickets.js').path }}"></script>{% endblock %}
 {% block heading %}
   <h1 class="ptitle">접수 현황</h1>
   <span class="count" id="visible-ticket-count">목록 {{ rows|length }}건</span>

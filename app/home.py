@@ -14,7 +14,7 @@ from app.actions.deadline import KST, korean_datetime
 from app.actions.extensions import DEVICE_LABELS
 from app.db.models import ExtensionRequest, Facility, Fee, Household, Notice, Ticket, VirtualDevice
 from app.db.access import HouseholdSession, web_engine
-from app.web_ui import KINDS, SHARED_TEMPLATES, request_detail
+from app.web_ui import KINDS, SHARED_TEMPLATES, matches_public_host, request_detail
 
 router = APIRouter(prefix="/home")
 templates = Jinja2Templates(directory=SHARED_TEMPLATES)
@@ -115,9 +115,10 @@ def dashboard(request: Request, db: DB, home: Home):
     if "token" in request.query_params or COOKIE not in request.cookies:
         token = request.query_params.get("token") or request.cookies["hantong_home"]
         response = RedirectResponse("/home", status_code=303, headers=HEADERS)
+        secure = request.url.scheme == "https" or matches_public_host(request.url.netloc)
         response.set_cookie(
             COOKIE, token, path="/", max_age=LIFETIME,
-            httponly=True, samesite="lax", secure=request.url.scheme == "https",
+            httponly=True, samesite="lax", secure=secure,
         )
         response.delete_cookie("hantong_home", path="/home")
         return response

@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>한통 전화</title>
 {% include "partials/brand-head.html" %}
-  <link rel="stylesheet" href="{{ url_for('shared_static', path='tokens.css') }}">
-  <link rel="stylesheet" href="{{ url_for('shared_static', path='app.css') }}">
-  <link rel="stylesheet" href="{{ url_for('shared_static', path='resident.css') }}">
-  <link rel="stylesheet" href="{{ url_for('call_static', path='call.css') }}">
-  <script defer src="{{ url_for('shared_static', path='ui.js') }}"></script>
-  <script type="module" src="{{ url_for('call_static', path='call.js') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='tokens.css').path }}">
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='app.css').path }}">
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='resident.css').path }}">
+  <link rel="stylesheet" href="{{ url_for('call_static', path='call.css').path }}">
+  <script defer src="{{ url_for('shared_static', path='ui.js').path }}"></script>
+  <script type="module" src="{{ url_for('call_static', path='call.js').path }}"></script>
 </head>
 {% from "partials/resident-ui.html" import settings_button, settings_dialog, orb_button with context %}
 <body class="call">

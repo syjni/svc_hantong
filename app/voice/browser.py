@@ -33,7 +33,7 @@ from app.voice.runtime import CallRuntime, InputDecision, run_call
 from app.voice.speech import (
     SLOW_TTS_SPEED, Deepgram, PromptCache, check_wav, endpointing_ms, finalized_transcript, join_wavs, recognizer, sentences, synthesizer,
 )
-from app.web_ui import SHARED_TEMPLATES, demo_complex_name
+from app.web_ui import SHARED_TEMPLATES, demo_complex_name, matches_public_host
 
 DIRECTORY = Path(__file__).parent
 templates = Jinja2Templates(directory=[DIRECTORY / "templates", SHARED_TEMPLATES])
@@ -45,8 +45,20 @@ CONTINUATION_MAX_S = 8.0
 
 
 def _origin_allowed(socket: WebSocket) -> bool:
-    origin = urlsplit(socket.headers.get("origin", ""))
-    return origin.scheme in {"http", "https"} and origin.hostname in LOOPBACK and origin.netloc == socket.headers.get("host")
+    origin_header = socket.headers.get("origin", "")
+    try:
+        origin = urlsplit(origin_header)
+    except ValueError:
+        return False
+    if (
+        origin.scheme not in {"http", "https"}
+        or not origin.hostname
+        or origin.username is not None
+        or origin_header != f"{origin.scheme}://{origin.netloc}"
+        or origin.netloc != socket.headers.get("host")
+    ):
+        return False
+    return origin.hostname in LOOPBACK or (origin.scheme == "https" and matches_public_host(origin.netloc))
 
 
 @router.get("/call", include_in_schema=False)

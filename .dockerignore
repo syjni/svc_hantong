@@ -1,4 +1,7 @@
 .env
+.env.cloudflare*
+.dev.vars*
+.wrangler/
 .git
 .pytest_cache
 .venv

@@ -1,4 +1,7 @@
 .env
+.env.cloudflare*
+.dev.vars*
+.wrangler/
 .venv/
 .pytest_cache/
 __pycache__/

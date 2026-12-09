@@ -1,3 +1,4 @@
+import os
 import re
 from pathlib import Path
 
@@ -8,6 +9,11 @@ from app.db.models import Complex, ExtensionRequest
 
 APP_DIRECTORY = Path(__file__).parent
 SHARED_TEMPLATES = APP_DIRECTORY / "templates"
+
+
+def matches_public_host(host: str) -> bool:
+    base_url = os.getenv("PUBLIC_BASE_URL", "").strip().removesuffix("/")
+    return bool(host) and base_url == f"https://{host}"
 
 
 def demo_complex_name(db: Session) -> str | None:

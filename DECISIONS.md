@@ -3,6 +3,8 @@
 - 시연 전화번호 결정을 보류한다. Twilio 미국 체험 번호를 추후 검토하고 브라우저 통화를 백업으로 둔다.
 - 초기 로컬 구성은 FastAPI, Docker Compose, PostgreSQL 16이다. 배포 위치와 배포용 DB는 정해지면 환경변수로 연결한다.
 - 브라우저 음성 시연은 기존 로컬 Docker Compose와 PostgreSQL에서 진행한다. 서버 LLM은 OpenAI `gpt-6-luna`를 선택했으며 기존 어댑터에서 `reasoning.effort=none`으로 호출한다. 키를 설정하기 전에는 규칙 기반 모드로 동작한다.
+- 로컬 Compose 서버를 외부에 시연할 때는 Cloudflare Tunnel을 연결한다. 브라우저 통화는 기존 로컬 주소와 `PUBLIC_BASE_URL`로 지정한 단일 HTTPS 주소를 허용한다. 요청의 `Origin`과 `Host` 일치 및 서명된 입주민 쿠키를 확인한다.
+- Workers & Pages의 상시 배포는 Worker가 HTTP와 WebSocket을 한통 Docker 컨테이너로 전달하고, 앱이 별도 PostgreSQL에 저장하는 구성으로 진행한다. 컨테이너에는 제한된 웹 DB 연결 설정만 전달한다. DB 초기화는 배포와 별도로 실행한다.
 - 추후 Twilio 웹훅과 음성 연결에는 고정 호스트명의 Cloudflare Tunnel을 사용한다.
 - 브라우저 TTS는 Supertonic 3 F1, 속도 0.90을 사용한다. 고정 문장은 미리 합성하고 가변 응답은 문장 단위로 순서대로 재생한다.
 - 브라우저 한국어 STT는 Deepgram Nova-3 스트리밍과 `keyterm`을 사용한다. 900ms 무음 기준에서 시작해 실제 발화로 조정한다. 키 없이 검증할 때는 로컬 Whisper를 사용한다. 안내용 짧은 음성과 본답의 첫 소리를 구분해 기록한다.

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_labels.html" import metric_count, empty_value %}
 {% block title %}공지 관리{% endblock %}
-{% block scripts %}<script type="module" src="{{ url_for('staff_static', path='notices.js') }}"></script>{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('staff_static', path='notices.js').path }}"></script>{% endblock %}
 {% block heading %}
   <h1 class="ptitle">공지 관리</h1>
   <a class="notice-jump pbtn pbtn--line" href="#notice-form">{{ "수정 폼으로" if editing else "공지 작성" }}</a>

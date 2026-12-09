@@ -46,7 +46,7 @@ docker compose up -d --wait app
 docker compose exec -T app python -m seed.home_link
 ```
 
-출력된 `/home?token=…`을 `http://127.0.0.1:8000` 뒤에 붙여 연다. 이 경로는 101동 1203호의 24시간짜리 데모 문자 링크다. 실제 문자는 발송하지 않는다. 링크를 가진 사람은 해당 세대 내역을 보고 통화할 수 있으므로 공유하지 않는다. 첫 접속 후 주소창에서 토큰이 사라지고 홈과 통화는 서명된 HttpOnly 쿠키를 사용한다. 같은 브라우저와 호스트에서 홈의 털 공이나 전화 버튼을 누르면 통화 대기 화면으로 이동한다. 통화 후 홈을 새로고침하면 변경된 기기 상태가 표시된다.
+출력된 `/home?token=…`을 `http://127.0.0.1:8000` 뒤에 붙여 연다. 이 경로는 101동 1203호의 24시간짜리 데모 문자 링크다. 실제 문자는 발송하지 않는다. 링크를 가진 사람은 해당 세대 내역을 보고 통화할 수 있으므로 외부 체험에는 가상 세대와 아래의 Cloudflare 접근 제한을 함께 사용한다. 첫 접속 후 주소창에서 토큰이 사라지고 홈과 통화는 서명된 HttpOnly 쿠키를 사용한다. 같은 브라우저와 호스트에서 홈의 털 공이나 전화 버튼을 누르면 통화 대기 화면으로 이동한다. 통화 후 홈을 새로고침하면 변경된 기기 상태가 표시된다.
 
 ## 작업 키트 CSV 불러오기
 
@@ -118,10 +118,64 @@ Nova-3는 `물이 새요`, `누수`, `욕실`, `주방`, `베란다`, `천장`�
 | --- | --- |
 | `LLM_API_KEY` | OpenAI 프로젝트 API 키. Luna 요청에 사용한다. |
 | `DEEPGRAM_API_KEY` | Nova-3 한국어 브라우저 음성 인식에 사용하는 Deepgram 프로젝트 키. 로컬 Whisper 선택 시 비워 둔다. |
-| `PUBLIC_BASE_URL`, `TUNNEL_TOKEN` | 추후 Twilio 연결에 사용할 고정 HTTPS 주소와 Cloudflare Tunnel 커넥터 토큰. 토큰은 커넥터에만 제공한다. |
+| `PUBLIC_BASE_URL` | 외부 브라우저 통화를 허용할 하나의 HTTPS 주소. 예시는 `https://hantong.example.com`이다. 비워 두면 기존 로컬 주소를 사용한다. |
+| `TUNNEL_TOKEN` | Cloudflare Tunnel 커넥터 토큰. 커넥터에만 제공한다. |
 | `PHONE_ACCOUNT_SID`, `PHONE_AUTH_TOKEN`, `PHONE_NUMBER` | 추후 Twilio 계정 식별자, 인증 토큰, 발신번호. |
 
-전화 게이트웨이와 터널 설정은 Twilio 연동 단계에서 사용한다. 키와 토큰은 서버의 `.env`에 보관한다.
+## Cloudflare Tunnel로 브라우저 데모 공유
+
+먼저 [첫 실행](#첫-실행)대로 가상 데이터를 넣고 한통을 실행한다. 아래 예시는 Windows에서 실행한 `cloudflared`와 기본 앱 포트 `8000`을 기준으로 한다. PC와 앱이 켜져 있는 동안 접속할 수 있다.
+
+1. 도메인이 Cloudflare에 등록되어 있으면 대시보드의 **Networking → Tunnels**에서 터널을 만들고 **Windows**용 설치·실행 명령을 실행한다. 사용할 호스트명에 Cloudflare Access의 **Self-hosted** 앱과 체험자 이메일을 허용하는 정책을 설정한다. 터널의 **Routes → Add route → Published application**에서 같은 호스트명을 선택하고 Service URL을 `http://127.0.0.1:8000`으로 지정한다. `HTTP Host Header` 재정의는 비워 둔다. [터널 설정](https://developers.cloudflare.com/tunnel/get-started/) · [Cloudflare Access 설정](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+2. 도메인이 없으면 최신 `cloudflared`로 `cloudflared tunnel --url http://127.0.0.1:8000 --allowed-mail friend@example.com`을 실행한다. 실제 체험자 이메일을 넣고 출력된 `https://….trycloudflare.com`을 사용한다. `--allowed-mail`은 `cloudflared` 2026.9.2 이상에서 사용할 수 있다. 임시 주소가 바뀌면 다음 단계의 설정도 갱신한다. [Quick Tunnel 설정](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+3. `.env`에서 `PUBLIC_BASE_URL`에 정해진 HTTPS 주소를 경로 없이 넣는다. `SMS_PROVIDER=mock`을 사용하고, 외부 담당자 화면을 사용할 때는 `STAFF_PASSWORD`와 `STAFF_COOKIE_SECURE=1`을 설정한다.
+
+   ```powershell
+   docker compose up -d --build --wait app
+   docker compose exec -T app python -m seed.home_link
+   ```
+
+4. 출력된 `/home?token=…`을 공개 주소 뒤에 붙인다. 허용된 브라우저에서 링크를 열고 마이크 권한을 준 다음 브라우저 통화가 시작되는지 확인한다. 담당자 화면은 같은 주소의 `/staff/login`에서 연다.
+
+## Workers & Pages에서 한통 배포
+
+Workers & Pages에서 **Worker**를 만들면 `wrangler.jsonc`가 기존 Dockerfile과 Cloudflare Container를 연결한다. Worker가 HTTP와 WebSocket을 컨테이너의 `8000` 포트로 전달한다. 도메인이 없어도 `hantong-demo.<계정 서브도메인>.workers.dev`를 사용할 수 있다. Containers에는 Workers Paid 요금제와 사용량에 따른 과금이 적용된다. 이 구성은 시연 컨테이너 한 개를 사용하며 10분 동안 유휴 상태이면 해당 인스턴스가 종료된다. [Cloudflare Containers 배포](https://developers.cloudflare.com/containers/guides/deploy/) · [요금](https://developers.cloudflare.com/containers/platform/pricing/)
+
+### 배포용 PostgreSQL 준비
+
+가상 데이터만 넣는 별도 PostgreSQL 서버나 프로젝트를 준비한다. 접속 주소는 컨테이너에서 TLS로 접속할 수 있는 직접 연결 주소를 사용한다. DB 초기화 계정에는 데이터베이스 스키마 소유 권한, 역할 생성 권한과 `pgcrypto` 사용 권한이 필요하다. 해당 계정의 DSN은 아래 관리 작업에서만 사용한다. 예시의 호스트·데이터베이스·키는 실제 값으로 바꾼다.
+
+```powershell
+$env:DATABASE_URL = 'postgresql+psycopg://<db-owner>:<password>@<db-host>:5432/<db-name>?sslmode=verify-full&sslrootcert=system'
+$env:WEB_DATABASE_URL = 'postgresql+psycopg://<db-host>:5432/<db-name>?sslmode=verify-full&sslrootcert=system'
+$env:WEB_DB_KEY = '<별도로 생성한 32자 이상의 무작위 값>'
+$env:HOME_LINK_SECRET = '<별도로 생성한 32자 이상의 무작위 값>'
+python -m alembic upgrade head
+python -m app.db.provision
+python -m seed
+Remove-Item Env:DATABASE_URL
+```
+
+### GitHub 연결과 런타임 설정
+
+1. GitHub의 `ui-apply`에 `wrangler.jsonc`, `cloudflare/worker.mjs`와 최신 한통 코드가 있는 상태에서 Cloudflare **Workers & Pages → Create application → GitHub**로 저장소를 연결한다. Worker 이름은 `hantong-demo`, Production branch는 `ui-apply`, Root directory는 저장소 루트, Deploy command는 `npx --yes wrangler@4.172.1 deploy`로 설정한다. [Workers Builds 설정](https://developers.cloudflare.com/workers/ci-cd/builds/) · [컨테이너 CI 배포](https://developers.cloudflare.com/containers/guides/deploy/)
+2. **Settings → Variables and Secrets**에서 런타임 아래 값을 설정한다. 처음에 값이 비어 있으면 Worker는 `503`과 설정 안내를 반환한다. [Worker 런타임 변수](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)
+
+   | 이름 | 값 |
+   | --- | --- |
+   | `PUBLIC_BASE_URL` | 대시보드에 표시된 `https://hantong-demo.<계정 서브도메인>.workers.dev` |
+   | `WEB_DATABASE_URL` | 위에서 설정한 사용자명과 비밀번호가 없는 DSN |
+   | `WEB_DB_KEY` | DB 역할 생성 단계와 같은 값. Secret 유형으로 저장한다. |
+   | `HOME_LINK_SECRET` | 데모 링크 발급에 쓸 값. Secret 유형으로 저장한다. |
+   | `STAFF_PASSWORD` | 외부 관리사무소 페이지가 필요할 때 정하는 별도 비밀번호. Secret 유형으로 저장한다. |
+   | `DEEPGRAM_API_KEY` | Deepgram을 사용할 때 추가하는 Secret. 기본 `BROWSER_STT=auto`는 키가 비면 로컬 Whisper를 사용한다. |
+
+   Luna도 사용하려면 `LLM_PROVIDER=openai`, `LLM_MODEL=gpt-6-luna`, `LLM_REASONING_EFFORT=none`과 `LLM_API_KEY` Secret을 추가한다. 컨테이너는 `SMS_PROVIDER=mock`과 `STAFF_COOKIE_SECURE=1`로 실행한다. 음성 모델을 처음 받거나 컨테이너가 새로 만들어진 직후에는 통화 시작에 시간이 더 걸릴 수 있다.
+
+3. Worker의 Cloudflare Access에서 사용할 `workers.dev` 주소를 보호하고 본인과 친구 이메일을 허용한다. 배포 주소의 `/health`가 `{"status":"ok"}`를 반환하는지 확인한다. 런타임 설정을 바꿀 때는 새 설정으로 컨테이너가 시작되도록 실행 중 인스턴스가 유휴 종료한 뒤 확인한다. [Worker에 Access 적용](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)
+4. 위 DB 설정이 남아 있는 로컬 PowerShell에서 `python -m seed.home_link`를 실행하고, 출력 경로를 Worker 주소 뒤에 붙인다. 같은 공개 주소의 `/staff/login`에서 방문 일정을 입력한 뒤 가상 입주민으로 재전화해 안내를 확인한다.
+
+로컬 작업본으로 먼저 올리는 경우 Docker Desktop을 켜고 `npx.cmd --yes wrangler@4.172.1 login`과 `npx.cmd --yes wrangler@4.172.1 deploy`를 실행한다. 초기 배포 후 위 런타임 설정을 채운다. [로컬에서 배포](https://developers.cloudflare.com/containers/guides/deploy/)
 
 ## STT 오입력 CSV 평가
 
