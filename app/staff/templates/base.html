@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-fs="0">
+<html lang="ko">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,17 +7,15 @@
   <link rel="stylesheet" href="{{ url_for('shared_static', path='tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('shared_static', path='app.css') }}">
   <link rel="stylesheet" href="{{ url_for('staff_static', path='staff.css') }}">
-  <script defer src="{{ url_for('shared_static', path='ui.js') }}"></script>
   {% block scripts %}{% endblock %}
 </head>
 <body class="desk">
   <a class="skip-link" href="#main">본문으로 이동</a>
-  {% include "partials/staff-deskbar.html" %}
   <main class="panel" id="main" tabindex="-1">
     {% if request.session.get("staff") %}
       <div class="phead">
-        <div>{% block heading %}{% endblock %}</div>
-        {% include "partials/staff-tabs.html" %}
+        <div class="page-title">{% block heading %}{% endblock %}</div>
+        {% include "partials/staff-deskbar.html" %}
       </div>
     {% endif %}
     {% block content %}{% endblock %}

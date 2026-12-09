@@ -3,9 +3,24 @@ const summary = document.querySelector('#ticket-summary');
 const visibleCount = document.querySelector('#visible-ticket-count');
 const updates = document.querySelector('#ticket-updates');
 const visits = document.querySelector('#today-visits');
+document.querySelector('#status').addEventListener('change', event => event.target.form.requestSubmit());
 const activeBadges = new Set();
 let lastSnapshot = rows.innerHTML;
 let loading = false;
+
+// Stack urgent rows under the column headings without assuming a fixed row height.
+function pinUrgentRows() {
+  let offset = rows.closest('table').tHead.offsetHeight;
+  for (const row of rows.querySelectorAll('.tcard--urgent')) {
+    // Keep the remaining work queue reachable during a surge of urgent calls.
+    const height = row.offsetHeight;
+    row.style.top = offset + height <= window.innerHeight * 0.45 ? offset + 'px' : 'auto';
+    offset += height;
+  }
+}
+new ResizeObserver(pinUrgentRows).observe(rows);
+window.addEventListener('resize', pinUrgentRows);
+pinUrgentRows();
 
 function setHighlight(id, highlighted) {
   const row = rows.querySelector(`[data-ticket-id="${CSS.escape(id)}"]`);
@@ -42,6 +57,7 @@ async function refreshTickets() {
       .filter(id => !priorIds.has(id));
     lastSnapshot = next.innerHTML;
     rows.replaceChildren(...next.childNodes);
+    pinUrgentRows();
     if (focused) rows.querySelector(`[data-ticket-id="${CSS.escape(focused)}"] a`)?.focus({preventScroll: true});
     for (const id of added) {
       activeBadges.add(id);

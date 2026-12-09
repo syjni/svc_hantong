@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.actions.deadline import KST
-from app.db.models import Call, Complex, Household, Notice, NoticeSMS, SMSLog, Ticket
+from app.db.models import Call, CallTurn, Complex, Household, Notice, NoticeSMS, SMSLog, Ticket
 from app.db.session import get_engine
 from app.main import app
 from app.staff.tickets import staff_db
@@ -249,4 +249,59 @@ def test_create_and_edit_notice_records_freshness_and_preserves_scope(sessions):
                 updated = db.get(Notice, notice_id)
                 assert updated.updated_at > original_updated_at
                 assert updated.is_active is False and updated.building == "102"
+    asyncio.run(scenario())
+
+
+def test_staff_category_and_status_filters_work_together(sessions):
+    with sessions.begin() as db:
+        mixed = make_ticket(db, "NEEDS_INFO", urgent=True, hazard_type="water_electric")
+        ordinary = make_ticket(db, "RECEIVED", defect_type="누수")
+        other = make_ticket(db, "RECEIVED", defect_type="결로")
+        codes = [t.ticket_no for t in (mixed, ordinary, other)]
+
+    async def scenario():
+        async with client() as http:
+            await signin(http)
+            for category in ("leak", "electric"):
+                urgent = await http.get("/staff/tickets", params={"category": category, "status": "urgent"})
+                assert codes[0] in urgent.text and codes[1] not in urgent.text and codes[2] not in urgent.text
+            filtered = await http.get("/staff/tickets?category=other&status=RECEIVED")
+            assert codes[2] in filtered.text and codes[0] not in filtered.text and codes[1] not in filtered.text
+            assert (await http.get("/staff/tickets?category=invalid")).status_code == 422
+    asyncio.run(scenario())
+
+
+def test_staff_timeline_requires_unambiguous_household_lookup(sessions):
+    at = datetime.now(KST) - timedelta(hours=2)
+    with sessions.begin() as db:
+        home = Household(building="101", unit="705")
+        other = Household(building="102", unit="705")
+        db.add_all([home, other])
+        db.flush()
+        case = make_ticket(db, "RECEIVED", household_id=home.id, location="주방", defect_type="누수", received_at=at)
+        path, household_id = f"/staff/tickets/{case.id}", home.id
+        for resident, minutes in [(other, 30), (home, -5)]:
+            call = Call(household_id=resident.id)
+            db.add(call)
+            db.flush()
+            db.add(CallTurn(call_id=call.id, speaker="hantong", state="STATUS_LOOKUP",
+                            text="주방 누수 건은 접수됐고 담당자가 확인 중이에요.", created_at=at + timedelta(minutes=minutes)))
+
+    async def scenario():
+        async with client() as http:
+            await signin(http)
+            detail = await http.get(path)
+            assert "연결된 문의 기록 없음" in detail.text
+            assert 'name="visit_date" type="date" value=""' in detail.text
+            assert 'name="visit_time" type="time" value=""' in detail.text
+            with sessions.begin() as db:
+                call = Call(household_id=household_id)
+                db.add(call)
+                db.flush()
+                db.add(CallTurn(call_id=call.id, speaker="hantong", state="STATUS_LOOKUP",
+                                text="주방 누수 건은 접수됐고 담당자가 확인 중이에요.", created_at=at + timedelta(hours=1)))
+            assert "전화로 처리 현황 조회" in (await http.get(path)).text
+            with sessions.begin() as db:
+                make_ticket(db, "RECEIVED", household_id=household_id, location="주방", defect_type="누수")
+            assert "연결된 문의 기록 없음" in (await http.get(path)).text
     asyncio.run(scenario())

@@ -22,15 +22,15 @@
         <p class="fold__body preserve-lines">{{ sent[notice.id].body }}</p>
       </details>
     {% endif %}
-    {% if notice.updated_at %}<small class="muted">최근 수정 {{ notice.updated_at|local_time }}</small>{% endif %}
+    {% if notice.updated_at %}<small class="muted">최근 수정 {{ modified[notice.id]|local_time }}</small>{% endif %}
   </li>
 {% endmacro %}
 {% block content %}
   <dl class="metrics" aria-label="공지 요약">
-    <div class="metric"><dt class="metric__label"><span class="badge badge--ok">게시 중</span></dt><dd class="metric__value">{{ counts.live }}<small>건</small></dd></div>
-    <div class="metric"><dt class="metric__label"><span class="badge badge--ext">게시 예정</span></dt><dd class="metric__value">{{ counts.upcoming }}<small>건</small></dd></div>
+    <div class="metric"><dt class="metric__label">게시 중</dt><dd class="metric__value">{{ counts.live }}<small>건</small></dd></div>
+    <div class="metric"><dt class="metric__label">게시 예정</dt><dd class="metric__value">{{ counts.upcoming }}<small>건</small></dd></div>
     <div class="metric"><dt class="metric__label">전체 공지</dt><dd class="metric__value">{{ entries|length }}<small>건</small></dd></div>
-    <div class="metric"><dt class="metric__label">마지막 수정</dt><dd class="metric__value metric__value--text">{{ entries[0].updated_at|local_time or "기록 없음" if entries else "기록 없음" }}</dd></div>
+    <div class="metric"><dt class="metric__label">마지막 수정</dt><dd class="metric__value metric__value--text">{{ modified.values()|max|local_time if modified else "기록 없음" }}</dd></div>
   </dl>
   {% if saved %}
     <p class="note note--ok" role="status">공지를 저장했어요.{% if notified %} 대상 동에 문자 수신에 동의한 휴대전화가 없어요.{% endif %}</p>
@@ -93,31 +93,37 @@
             </select>
           </div>
         </div>
-        <div class="field">
-          <label for="starts">게시 시작 (선택)</label>
-          <input class="input" id="starts" name="starts_at" type="datetime-local" value="{{ form.starts_at }}">
+        <div class="form-columns dates">
+          <div class="field">
+            <label for="starts">게시 시작 (선택)</label>
+            <input class="input" id="starts" name="starts_at" type="datetime-local" value="{{ form.starts_at }}">
+          </div>
+          <div class="field">
+            <label for="ends">게시 종료 (선택)</label>
+            <input class="input" id="ends" name="ends_at" type="datetime-local" value="{{ form.ends_at }}">
+          </div>
         </div>
-        <div class="field">
-          <label for="ends">게시 종료 (선택)</label>
-          <input class="input" id="ends" name="ends_at" type="datetime-local" value="{{ form.ends_at }}">
-        </div>
-        <label class="check">
-          <input type="checkbox" name="is_active" value="true"{% if form.is_active %} checked{% endif %}>
-          공지 공개
-        </label>
-        {% if not editing %}
+        <div class="checks">
           <label class="check">
-            <input type="checkbox" name="notify_residents" value="true" aria-describedby="notice-sms-help"{% if form.notify_residents %} checked{% endif %}>
-            입주민에게 알림
+            <input type="checkbox" name="is_active" value="true"{% if form.is_active %} checked{% endif %}>
+            공지 공개
           </label>
+          {% if not editing %}
+            <label class="check">
+              <input type="checkbox" name="notify_residents" value="true" aria-describedby="notice-sms-help"{% if form.notify_residents %} checked{% endif %}>
+              입주민에게 알림
+            </label>
+          {% endif %}
+        </div>
+        {% if not editing %}
           <p class="muted" id="notice-sms-help">대상 동에서 문자 수신에 동의한 세대에 모의 문자를 남겨요.</p>
         {% endif %}
         <div class="form-buttons">
-          <button type="submit" class="pbtn">공지 저장</button>
+          <button type="submit" class="action"><span>{{ "수정 저장" if editing else "공지 등록" }}</span><span aria-hidden="true">↗</span></button>
           {% if editing %}<a class="pbtn pbtn--line" href="/staff/notices">취소</a>{% endif %}
         </div>
       </form>
-      <section class="stack" aria-labelledby="notice-preview-title">
+      <section class="stack preview" aria-labelledby="notice-preview-title">
         <h3 class="wcard__title" id="notice-preview-title">미리보기</h3>
         <div class="phone-say">
           <div><h4>전화로 읽힐 문장</h4><p id="notice-phone-preview" class="preserve-lines">내용을 입력하면 표시돼요.</p></div>

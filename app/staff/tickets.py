@@ -7,6 +7,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST
+from app.actions.lookups import ticket_title
 from app.actions.send_sms import queue_visit, send_queued_sms
 from app.db.models import Call, CallTurn, Complex, Household, Notice, SMSLog, Ticket
 from app.db.session import get_engine
@@ -26,9 +27,25 @@ def staff_db():
 StaffDB = Annotated[Session, Depends(staff_db)]
 
 
+CATEGORIES = {"leak": "누수", "electric": "전기", "gas": "가스", "other": "기타"}
+
+
+def ticket_categories(ticket: Ticket) -> set[str]:
+    categories = {key for key, label in CATEGORIES.items() if label in (ticket.defect_type or "")}
+    if ticket.hazard_type == "gas_leak":
+        categories.add("gas")
+    if ticket.hazard_type in ("electric", "water_electric"):
+        categories.add("electric")
+    if ticket.hazard_type == "water_electric":
+        categories.add("leak")
+    return categories or {"other"}
+
+
 @router.get("/tickets")
-def list_tickets(request: Request, db: StaffDB, status: str = ""):
-    if status and status not in STATUSES:
+def list_tickets(request: Request, db: StaffDB, status: str = "", category: str = ""):
+    if category and category not in CATEGORIES:
+        raise HTTPException(422, "지원하는 접수 유형을 선택해 주세요.")
+    if status and status not in STATUSES and status != "urgent":
         raise HTTPException(422, "지원하는 접수 상태를 선택해 주세요.")
     status_order = case({key: index for index, key in enumerate(STATUSES)}, value=Ticket.status, else_=len(STATUSES))
     query = (
@@ -37,20 +54,25 @@ def list_tickets(request: Request, db: StaffDB, status: str = ""):
         .outerjoin(Call, Ticket.call_id == Call.id)
         .order_by(Ticket.urgent.desc(), status_order, Ticket.due_date, Ticket.received_at, Ticket.id)
     )
-    if status:
+    if status == "urgent":
+        query = query.where(Ticket.urgent.is_(True))
+    elif status:
         query = query.where(Ticket.status == status)
     now = datetime.now(KST)
     today = datetime.combine(now.date(), time.min, KST)
-    total_count, urgent_count, today_count, *state_totals = db.execute(select(
+    total_count, urgent_count, today_count, near_count, *state_totals = db.execute(select(
         func.count(),
         func.count().filter(Ticket.urgent.is_(True)),
         func.count().filter(Ticket.received_at >= today, Ticket.received_at < today + timedelta(days=1)),
+        func.count().filter(Ticket.urgent.is_(False), Ticket.status != "DONE",
+                            Ticket.due_date.between(now.date(), now.date() + timedelta(days=3))),
         *(func.count().filter(Ticket.status == key) for key in STATUSES),
     ).select_from(Ticket)).one()
     rows = [
         (ticket, home, urgent_labels(ticket.received_at, now, result) if ticket.urgent
          else deadline_label(ticket.due_date, now.date()))
         for ticket, home, result in db.execute(query)
+        if not category or category in ticket_categories(ticket)
     ]
     visits = db.execute(
         select(Ticket, Household).outerjoin(Household, Ticket.household_id == Household.id)
@@ -66,14 +88,11 @@ def list_tickets(request: Request, db: StaffDB, status: str = ""):
     schedule = [(ticket.visit_at, ticket, home, None) for ticket, home in visits]
     schedule.extend((notice.starts_at, None, None, notice) for notice in notice_starts)
     schedule.sort(key=lambda entry: entry[0])
-    average_latency = db.scalar(select(func.avg(CallTurn.response_latency_ms)).where(
-        CallTurn.created_at >= today, CallTurn.created_at < today + timedelta(days=1),
-    ))
     return render(
         request, "tickets.html", section="tickets", csrf=csrf_token(request), rows=rows,
         complex_name=demo_complex_name(db), selected_status=status, total_count=total_count, urgent_count=urgent_count,
         state_counts=dict(zip(STATUSES, state_totals, strict=True)), today_count=today_count,
-        now=now, schedule=schedule, average_seconds=round(average_latency / 1000, 1) if average_latency is not None else None,
+        now=now, schedule=schedule, near_count=near_count, categories=CATEGORIES, category=category,
     )
 
 
@@ -82,6 +101,23 @@ def _ticket(db: Session, ticket_id: int, *, lock: bool = False) -> Ticket:
     if ticket is None:
         raise HTTPException(404, "접수 건을 찾을 수 없어요.")
     return ticket
+
+
+def latest_inquiry(db: Session, ticket: Ticket) -> datetime | None:
+    # Existing lookup replies only identify a case by household and spoken title.
+    if not ticket.household_id or not ticket.received_at or not (ticket.location or ticket.defect_type):
+        return None
+    title = ticket_title(ticket)
+    others = db.scalars(select(Ticket).where(
+        Ticket.household_id == ticket.household_id, Ticket.id != ticket.id,
+    ))
+    if any(ticket_title(other) == title for other in others):
+        return None
+    return db.scalar(select(func.max(CallTurn.created_at)).join(Call).where(
+        Call.household_id == ticket.household_id, CallTurn.state == "STATUS_LOOKUP",
+        CallTurn.speaker == "hantong", CallTurn.created_at > ticket.received_at,
+        CallTurn.text.startswith(f"{title} 건은 ", autoescape=True),
+    ))
 
 
 def _detail(
@@ -112,7 +148,7 @@ def _detail(
         request, "ticket.html", section="tickets", csrf=csrf_token(request), ticket=ticket,
         home=home, call=call, turns=turns, contact=contact, urgency=urgency, messages=messages,
         complex_name=demo_complex_name(db), first_statement=resident_turns[0].text if resident_turns else None,
-        confirmation_turns=corrections,
+        confirmation_turns=corrections, inquiry=latest_inquiry(db, ticket),
         saved=saved, error=error, status=422 if error else 200,
         visit_date=local_time(ticket.visit_at, "%Y-%m-%d") if visit_date is None else visit_date,
         visit_time=local_time(ticket.visit_at, "%H:%M") if visit_time is None else visit_time,

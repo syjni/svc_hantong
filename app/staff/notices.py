@@ -88,6 +88,7 @@ def _page(
         request, "notices.html", section="notices", csrf=csrf_token(request), entries=entries, form=form,
         editing=editing, topics=TOPICS, buildings=BUILDINGS, saved=saved, error=error,
         today_by_building=today_by_building, other=other, states=states,
+        modified={n.id: min(n.updated_at, now) for n in entries if n.updated_at},
         counts={state: list(states.values()).count(state) for state in ("live", "upcoming")},
         complex_name=complex_.name, office_phone=complex_.office_phone,
         sent={message.notice_id: message for message in sent}, notified=notified,
