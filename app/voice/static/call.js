@@ -8,6 +8,9 @@ const keypad = document.querySelector('#keypad');
 const keys = keypad.querySelectorAll('[data-digit="1"], [data-digit="2"]');
 const phone = document.querySelector('.phone');
 const orb = document.querySelector('#call-orb');
+const orbButton = orb.querySelector('.orb__button');
+const face = orbButton.querySelector('.face');
+const actions = phone.querySelector('.call-actions');
 const keypadPanel = document.querySelector('#call-keypad');
 const confirmation = document.querySelector('#confirm-heading');
 const urgent = document.querySelector('#call-urgent');
@@ -26,8 +29,22 @@ function enableKeypad(enabled = false) {
   keys.forEach(key => { key.disabled = !enabled; });
   keypad.classList.toggle('is-dim', enabled);
   confirmation.hidden = !enabled;
-  if (enabled) keypadPanel.open = true;
+  keypadPanel.open = false;
+  if (enabled) revealLatest(confirmation);
 }
+
+// Keep the beginning of a long reply readable even at the largest text setting.
+function revealLatest(element) {
+  requestAnimationFrame(() => {
+    if (element.hidden || !element.isConnected) return;
+    const available = Math.min(innerHeight, phone.parentElement.clientHeight) - actions.offsetHeight;
+    element.scrollIntoView({block: element.offsetHeight > available ? 'start' : 'nearest'});
+  });
+}
+
+keypadPanel.addEventListener('toggle', () => {
+  if (keypadPanel.open) keypadPanel.scrollIntoView({block: 'nearest'});
+});
 
 function showReceipt({number, smsStatus}) {
   const labels = {
@@ -39,6 +56,7 @@ function showReceipt({number, smsStatus}) {
   document.querySelector('#call-receipt-number').textContent = number;
   document.querySelector('#call-receipt-status').textContent = labels[smsStatus] ?? '';
   receipt.hidden = false;
+  revealLatest(receipt);
 }
 
 function showCaption(speaker, text) {
@@ -51,6 +69,7 @@ function showCaption(speaker, text) {
   name.textContent = speaker === 'resident' ? '입주민' : '한통';
   const line = document.createElement('p');
   line.textContent = text;
+  if (speaker === 'hantong') bubble.append(face.cloneNode(true));
   bubble.append(name, line);
   caption.append(bubble);
   if (caption.children.length > 3) caption.firstElementChild.remove();
@@ -59,6 +78,8 @@ function showCaption(speaker, text) {
     item.classList.toggle('is-old1', age === 1);
     item.classList.toggle('is-old2', age === 2);
   });
+  if (!urgent.hidden) revealLatest(urgent);
+  else if (speaker === 'hantong') revealLatest(bubble);
 }
 
 function updateClock(call) {
@@ -164,7 +185,9 @@ async function queueAudio(call, reply, chunk, audio) {
   reply.firstSound ??= firstSound;
   if (!chunk.filler) reply.contentSound ??= start + audibleOffset(decoded, chunk.contentOffset ?? 0);
   if (!chunk.filler && !reply.captioned) {
-    showCaption('hantong', reply.text);
+    // An urgent announcement already has its own assertive live region.
+    if (reply.urgent) revealLatest(urgent);
+    else showCaption('hantong', reply.text);
     if (reply.receipt) showReceipt(reply.receipt);
     reply.captioned = true;
   }
@@ -212,20 +235,29 @@ function cleanup(call, message) {
   call.stream?.getTracks().forEach(track => track.stop());
   call.context?.close();
   const restoreFocus = document.activeElement === endButton;
+  phone.dataset.phase = 'ended';
   startButton.disabled = false;
+  orbButton.disabled = Boolean(call.urgent);
   endButton.disabled = true;
   phone.dataset.active = 'false';
   keypadPanel.hidden = true;
   keypadPanel.open = false;
-  if (restoreFocus) startButton.focus();
+  if (restoreFocus) startButton.focus({preventScroll: Boolean(call.urgent)});
   enableKeypad();
   setStatus(call, 'idle', message);
+  if (call.urgent) revealLatest(urgent);
 }
 
-startButton.addEventListener('click', async () => {
+async function startCall(event) {
+  if (active) return;
+  const trigger = event.currentTarget;
+  phone.dataset.phase = 'connecting';
+  phone.parentElement.scrollTop = 0;
+  window.scrollTo(0, 0);
   const call = {listening: false, preRoll: [], frames: null, lastVoice: null, speechEnd: null, sttMs: null};
   active = call;
   startButton.disabled = true;
+  orbButton.disabled = true;
   urgent.hidden = true;
   receipt.hidden = true;
   clock.textContent = '00:00';
@@ -247,7 +279,10 @@ startButton.addEventListener('click', async () => {
     call.socket.binaryType = 'arraybuffer';
     endButton.disabled = false;
     phone.dataset.active = 'true';
-    if (document.activeElement === startButton) endButton.focus();
+    phone.dataset.phase = 'connected';
+    if (document.activeElement === document.body || document.activeElement === trigger) {
+      endButton.focus({preventScroll: true});
+    }
     setStatus(call, 'idle', '음성 모델을 준비하고 있어요.');
     call.socket.onmessage = event => {
       if (typeof event.data !== 'string') {
@@ -304,16 +339,24 @@ startButton.addEventListener('click', async () => {
   } catch {
     cleanup(call, '마이크를 열 수 없어요. 브라우저에서 마이크 권한을 확인해 주세요.');
   }
-});
+}
 
-keys.forEach(key => key.addEventListener('click', () => {
+startButton.addEventListener('click', startCall);
+orbButton.addEventListener('click', startCall);
+
+function submitDigit(digit) {
   const call = active;
-  if (key.disabled || !call?.listening || call.socket.readyState !== WebSocket.OPEN) return;
+  if (confirmation.hidden || !call?.listening || call.socket.readyState !== WebSocket.OPEN) return;
   call.listening = false;
   enableKeypad();
   setStatus(call, 'thinking', '확인하고 있어요.');
-  call.socket.send(JSON.stringify({type: 'dtmf', digit: key.dataset.digit}));
-}));
+  call.socket.send(JSON.stringify({type: 'dtmf', digit}));
+}
+
+keys.forEach(key => key.addEventListener('click', () => submitDigit(key.dataset.digit)));
+confirmation.querySelectorAll('[data-answer]').forEach(button => {
+  button.addEventListener('click', () => submitDigit(button.dataset.answer));
+});
 
 endButton.addEventListener('click', () => {
   if (active?.listening && active.socket?.readyState === WebSocket.OPEN) {
