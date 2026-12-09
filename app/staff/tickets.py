@@ -10,7 +10,7 @@ from app.actions.deadline import KST
 from app.actions.lookups import ticket_title
 from app.actions.send_sms import queue_visit, send_queued_sms
 from app.db.models import Call, CallTurn, Complex, Household, Notice, SMSLog, Ticket
-from app.db.session import get_engine
+from app.db.access import web_engine
 from app.llm.contracts import DialogState
 from app.staff.auth import csrf_token, redirect, require_csrf, require_staff
 from app.staff.presentation import HAZARDS, STATUSES, deadline_label, hazard_utterance, local_time, render, urgent_labels
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/staff", dependencies=[Depends(require_staff)])
 
 
 def staff_db():
-    with Session(get_engine()) as session:
+    with Session(web_engine("ht_staff")) as session:
         yield session
 
 

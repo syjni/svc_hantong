@@ -21,6 +21,8 @@ from app.db.models import Call, SMSLog, Ticket
 from app.db.session import get_engine
 from app.dialog.templates import receipt_confirmation, ticket_serial
 from app.voice.speech import SAMPLE_RATE, synthesizer
+from app.home import COOKIE
+from seed.home_link import demo_token
 
 ORIGIN = "http://127.0.0.1:8000"
 SOCKET = "ws://127.0.0.1:8000/call/ws"
@@ -88,7 +90,7 @@ async def receive_reply(socket) -> dict:
 
 async def browser_call(lines: tuple[str, ...], audio: dict[str, bytes]) -> list[str]:
     responses = []
-    async with connect(SOCKET, origin=ORIGIN) as socket:
+    async with connect(SOCKET, origin=ORIGIN, additional_headers={"Cookie": f"{COOKIE}={demo_token()}"}) as socket:
         ready = json.loads(await asyncio.wait_for(socket.recv(), timeout=30))
         if ready["type"] != "ready":
             raise DemoError("브라우저 통화를 시작하지 못했어요.")

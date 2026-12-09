@@ -21,8 +21,8 @@
 </dialog>
 {% endmacro %}
 
-{% macro orb_button(label) %}
-<button type="button" class="orb__button" aria-label="{{ label }}">
+{% macro orb_button(label, disabled=false) %}
+<button type="button" class="orb__button" aria-label="{{ label }}"{% if disabled %} disabled{% endif %}>
   <span class="face" aria-hidden="true">
     <img class="orb__img" src="{{ url_for('call_static', path='assets/orb.webp') }}" alt="" width="900" height="900" draggable="false">
   </span>

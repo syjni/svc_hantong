@@ -9,27 +9,44 @@
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+python -c "import secrets; print(secrets.token_urlsafe(36))"
+```
+
+마지막 명령을 세 번 실행해 서로 다른 값을 `.env`의 `POSTGRES_PASSWORD`, `WEB_DB_KEY`, `HOME_LINK_SECRET`에 하나씩 넣는다. 기존 값이 있으면 유지한다. 담당자 화면은 별도 `STAFF_PASSWORD`도 설정한다. 기존 볼륨의 DB 암호는 환경 파일만 바꿔도 자동 변경되지 않는다. 기본 암호를 쓰던 설치는 기존 DB에 접속해 `psql`의 `\password`로 먼저 같은 새 암호를 지정한다.
+
+```powershell
 docker compose up -d --wait db
-docker compose run --rm --build app alembic upgrade head
-docker compose run --rm app python -m seed
-docker compose run --rm app pytest -q
+docker compose build app
+docker compose run --rm maintenance alembic upgrade head
+docker compose run --rm -T maintenance python -m app.db.provision
+docker compose run --rm maintenance python -m seed
+docker compose run --rm maintenance pytest -q
 docker compose up -d --wait app
 curl.exe -f http://127.0.0.1:8000/health
 ```
 
-`/health`의 정상 응답은 `{"status":"ok"}`다. 기본 포트 8000이 사용 중이면 `.env`의 `APP_PORT`를 바꾸고 변경한 포트로 확인한다. Compose의 기본 DB 설정은 로컬 개발용이다. 다른 DB를 쓸 때는 `DATABASE_URL`에 연결 문자열을 지정한다.
+`/health`의 정상 응답은 `{"status":"ok"}`다. 기본 포트 8000이 사용 중이면 `.env`의 `APP_PORT`를 바꾸고 변경한 포트로 확인한다.
+
+## DB 접근 권한
+
+웹 컨테이너에는 소유자 암호를 전달하지 않는다. 관리 명령은 `maintenance`에서만 실행한다. 버전 0009는 전용 PostgreSQL 클러스터에서 역할 생성 권한과 public 스키마의 pgcrypto를 사용한다. 외부 DB를 쓰면 같은 DB를 가리키도록 관리용 `DATABASE_URL`과 사용자명·암호 없는 `WEB_DATABASE_URL`을 설정한다. 역할 이름은 클러스터 전체에서 공유되므로 별도 테스트 클러스터를 사용한다.
+
+- 홈은 해당 세대의 화면 표시용 열만 읽는다. 통화는 인증된 세대의 접수·예약 등을 처리하며 다른 세대의 예약에서는 시설이 마감된 시간만 확인한다. 담당자는 HANTONG-DEMO 단지의 업무 데이터에 접근한다.
+- `WEB_DB_KEY`를 교체하면 관리 컨테이너에서 `python -m app.db.provision`을 다시 실행하고 웹 컨테이너를 재생성한다. `HOME_LINK_SECRET` 교체 후 앱을 재생성하면 기존 입주민 링크와 쿠키가 모두 무효화된다.
+- Docker 기본 실행은 링크 유출 방지를 위해 Uvicorn 접근 로그를 끈다. 별도 프록시에서도 쿼리 문자열과 쿠키를 기록하지 않는다. 로컬 데모에는 가상 데이터만 사용한다.
 
 ## 입주민 홈 데모
 
-첫 실행 전에 `python -c "import secrets; print(secrets.token_urlsafe(32))"`로 만든 값을 로컬 `.env`의 `HOME_LINK_SECRET`에 넣는다. 키를 비워 두면 홈 접근이 차단된다. 기존 설치에서는 아래 순서로 기본 시드를 적용하고 앱을 다시 띄운다.
+위 마이그레이션과 권한 설정을 마친 뒤 데모 데이터를 준비한다. 시드가 이미 있으면 마지막 명령만 실행한다.
 
 ```powershell
-docker compose run --rm --build app python -m seed
+docker compose build app
+docker compose run --rm maintenance python -m seed
 docker compose up -d --wait app
 docker compose exec -T app python -m seed.home_link
 ```
 
-출력된 `/home?token=…`을 `http://127.0.0.1:8000` 뒤에 붙여 연다. 이 경로는 101동 1203호의 24시간짜리 데모 문자 링크다. 실제 문자는 발송하지 않는다. 링크를 가진 사람은 해당 세대 내역을 볼 수 있으므로 링크나 접근 로그를 공유하지 않는다. 홈의 털 공이나 전화 버튼을 누르면 통화 대기 화면으로 이동한다. 두 화면은 설정 창에서 선택한 글자 크기를 공유한다. 첫 접속 후 브라우저는 홈 전용 쿠키로 목록과 상세를 열고, 통화 후 새로고침하면 변경된 기기 상태가 표시된다.
+출력된 `/home?token=…`을 `http://127.0.0.1:8000` 뒤에 붙여 연다. 이 경로는 101동 1203호의 24시간짜리 데모 문자 링크다. 실제 문자는 발송하지 않는다. 링크를 가진 사람은 해당 세대 내역을 보고 통화할 수 있으므로 공유하지 않는다. 첫 접속 후 주소창에서 토큰이 사라지고 홈과 통화는 서명된 HttpOnly 쿠키를 사용한다. 같은 브라우저와 호스트에서 홈의 털 공이나 전화 버튼을 누르면 통화 대기 화면으로 이동한다. 통화 후 홈을 새로고침하면 변경된 기기 상태가 표시된다.
 
 ## 작업 키트 CSV 불러오기
 
@@ -37,7 +54,7 @@ docker compose exec -T app python -m seed.home_link
 
 ```powershell
 $kit = (Resolve-Path 'C:\경로\데이터작업키트\data').Path
-docker compose run --rm --volume "${kit}:/seed-input:ro" app python -m seed --data-dir /seed-input
+docker compose run --rm --volume "${kit}:/seed-input:ro" maintenance python -m seed --data-dir /seed-input
 ```
 
 공지와 접수는 DB에 추가한다. 기존 접수번호와 동일한 데이터, 동·제목·등록 시각이 같은 공지는 재실행 시 생략한다. 접수 CSV가 가리키는 가상 세대가 없으면 함께 만든다. 페르소나·시나리오·STT 오입력 등 테스트 파일은 읽고 행 수를 출력하며, 가상 테스트 자료의 `reviewed` 값은 원문 그대로 읽는다.
@@ -47,8 +64,9 @@ docker compose run --rm --volume "${kit}:/seed-input:ro" app python -m seed --da
 고정 누수 접수 시나리오는 규칙 기반 어댑터로 실행할 수 있다. 각 실행은 가상 단지에 새 통화를 만들고, 마지막 줄에 DB 저장 상태를 출력한다.
 
 ```powershell
-docker compose run --rm --build -e LLM_PROVIDER=rule app python -m app.voice.text_simulator --demo
-docker compose run --rm -e LLM_PROVIDER=rule app pytest -q
+docker compose build app
+docker compose run --rm -e LLM_PROVIDER=rule maintenance python -m app.voice.text_simulator --demo
+docker compose run --rm -e LLM_PROVIDER=rule maintenance pytest -q
 ```
 
 직접 입력할 때는 `--demo`를 빼고 실행한다. `/종료`를 입력하거나 입력을 끝내면 통화가 종료된다. 동의 전 진행 중이던 접수는 `NEEDS_INFO`로 남는다.
@@ -60,10 +78,12 @@ docker compose run --rm -e LLM_PROVIDER=rule app pytest -q
 ## 브라우저 음성 통화
 
 ```powershell
-docker compose run --rm -T --build app alembic upgrade head
+docker compose build app
+docker compose run --rm -T maintenance alembic upgrade head
+docker compose run --rm -T maintenance python -m app.db.provision
 docker compose run --rm -T app python -m app.voice.prepare_audio
 docker compose up -d --build --wait app
-Start-Process 'http://localhost:8000/call'
+docker compose exec -T app python -m seed.home_link
 ```
 
 101동 1203호 가상 통화다. **전화 걸기**를 누르고 마이크를 허용하면 바로 말할 수 있다. 첫인사나 안내 중에 말하면 음성 재생이 멈추고, 안내 전문은 화면의 대화 자막에 남는다. 고정 안내와 위험 문구는 사전 합성한 F1 음성을 쓴다. 되읽기 첫 문장은 필요한 정보가 모이면 먼저 합성하고, “확인할게요.”와 이어서 한 오디오로 재생한다. 정정으로 내용이 바뀌면 새 문장을 합성한다. 모델과 고정 음성은 Docker의 `voice_models` 볼륨에 보관한다.
@@ -110,7 +130,8 @@ docker compose run --rm -T --volume "${cases}:/stt-input:ro" app python -m app.v
 
 ```powershell
 $kit = (Resolve-Path -LiteralPath '..\데이터작업키트\templates').Path
-docker compose run --rm -T --build --volume "${kit}:/scenario-input:ro" app python -m app.voice.scenarios_csv /scenario-input/scenarios.csv --include-unreviewed --reference-date 2026-12-08
+docker compose build app
+docker compose run --rm -T --volume "${kit}:/scenario-input:ro" maintenance python -m app.voice.scenarios_csv /scenario-input/scenarios.csv --include-unreviewed --reference-date 2026-12-08
 ```
 
 친구 데이터가 준비되면 `data` 폴더를 같은 위치에 마운트하고 `--include-unreviewed` 대신 `--seed-dir /scenario-input`을 쓴다. 기본 평가 대상은 `reviewed=true` 행이다. `--seed-dir`의 공지와 접수 CSV를 같은 형식으로 읽고, 기준일은 공지와 상대 날짜 채점에 사용한다. 기본은 규칙 기반이며, 기존 OpenAI 설정을 활용하려면 `--provider hybrid`를 지정한다.
@@ -120,11 +141,11 @@ docker compose run --rm -T --build --volume "${kit}:/scenario-input:ro" app pyth
 ## 위험 인계와 개인정보 거절
 
 ```powershell
-docker compose run --rm -e LLM_PROVIDER=rule app python -m app.voice.text_simulator --guard-demo hazard
-docker compose run --rm -e LLM_PROVIDER=rule app python -m app.voice.text_simulator --guard-demo privacy
+docker compose run --rm -e LLM_PROVIDER=rule maintenance python -m app.voice.text_simulator --guard-demo hazard
+docker compose run --rm -e LLM_PROVIDER=rule maintenance python -m app.voice.text_simulator --guard-demo privacy
 ```
 
-위험 표현은 원문에서 먼저 검사한다. 안전 안내 후 관리사무소 연결을 안내하고, `call_turn`에 `handoff` 이벤트를 남긴다. 채널은 응답을 보낸 뒤 저장된 인계 이벤트를 받는다. 텍스트 모드에서는 전화 연결이나 문자를 보내지 않는다. 위험 접수는 `ticket.urgent`와 `ticket.hazard_type`에 저장된다. 기존 로컬 DB는 `docker compose run --rm app alembic upgrade head`로 갱신한다.
+위험 표현은 원문에서 먼저 검사한다. 안전 안내 후 관리사무소 연결을 안내하고, `call_turn`에 `handoff` 이벤트를 남긴다. 채널은 응답을 보낸 뒤 저장된 인계 이벤트를 받는다. 텍스트 모드에서는 전화 연결이나 문자를 보내지 않는다. 위험 접수는 `ticket.urgent`와 `ticket.hazard_type`에 저장된다. 기존 로컬 DB는 `docker compose run --rm maintenance alembic upgrade head`로 갱신한다.
 
 다른 세대 정보는 조회 없이 거절하고 민감 번호는 기록 전에 가린다. 안전 문구는 시연용이다. [한국가스안전공사](https://www.kgs.or.kr/kgs/abad/view.do) · [국민안전24 전기·가스](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=electircGasAccident&menuSn=4) · [국민안전24 화재](https://www.safekorea.go.kr/safekorea-kor/acts/nacts/action-guide.do?category=fires&menuSn=4)
 
@@ -159,16 +180,18 @@ Start-Process 'http://127.0.0.1:8000/staff/tickets'
 저장할 내용에 동의할 때 “네, 맞아요”라고 말하거나 브라우저 통화 화면에서 1번을 누른다. 수정하려면 바꿀 내용을 말하거나 2번을 누른다.
 
 ```powershell
-docker compose run --rm -T --build app alembic upgrade head
-docker compose run --rm -T app python -m seed
+docker compose build app
+docker compose run --rm -T maintenance alembic upgrade head
+docker compose run --rm -T maintenance python -m app.db.provision
+docker compose run --rm -T maintenance python -m seed
 docker compose run --rm -T app python -m app.voice.prepare_audio
-docker compose run --rm -e LLM_PROVIDER=rule app python -m app.voice.text_simulator
+docker compose run --rm -e LLM_PROVIDER=rule maintenance python -m app.voice.text_simulator
 ```
 
 ## 재전화와 공지 안내
 
 ```powershell
-docker compose run --rm -T -e LLM_PROVIDER=rule app python -m app.voice.text_simulator --lookup-demo
+docker compose run --rm -T -e LLM_PROVIDER=rule maintenance python -m app.voice.text_simulator --lookup-demo
 ```
 
 시뮬레이터의 기본 가상 발신번호는 101동 1203호의 `010-0000-1203`이다. 촬영 대본의 주방 누수 일정을 듣고 싶으면 먼저 `--demo`로 접수하고, 담당자 상세에서 12월 12일 14:00으로 저장한다. 공지에는 갱신 시각을 한국 시간으로 읽어 주고, 해당 공지가 없거나 `.env`의 `NOTICE_STALE_HOURS`(기본 24시간)를 넘기면 관리사무소 연결을 제안한다. 입주민이 동의하면 연결 요청을 기록한다.
@@ -179,13 +202,13 @@ docker compose run --rm -T -e LLM_PROVIDER=rule app python -m app.voice.text_sim
 
 ```powershell
 docker compose up -d --build --wait app
-docker compose run --rm -T app python -m seed --reset-demo-tickets
+docker compose run --rm -T maintenance python -m seed --reset-demo-tickets
 docker compose exec -T app python -m app.voice.video_demo --visit 2026-12-12T14:00
 ```
 
 데모는 합성한 입주민 음성을 브라우저 통화의 WebSocket에 보내고, 담당자 화면의 일정 저장 폼을 제출한 뒤 다시 전화를 건다. 한 접수의 `RECEIVED` 저장, 모의 접수 문자, 일정 저장, 모의 일정 문자, 재전화 안내를 차례로 확인한다. 각 단계와 담당자 상세 주소를 터미널에 출력한다.
 
-화면을 촬영할 때는 [브라우저 통화](http://localhost:8000/call)와 [담당자 접수 목록](http://localhost:8000/staff/tickets)을 연다. 접수번호를 확인한 뒤 같은 건의 상세를 열어 진행한다.
+화면을 촬영할 때는 [브라우저 통화](http://127.0.0.1:8000/call)와 [담당자 접수 목록](http://localhost:8000/staff/tickets)을 연다. 접수번호를 확인한 뒤 같은 건의 상세를 열어 진행한다.
 
 1. 브라우저에서 “물이 새요”, “욕실 천장에서 어제부터 가끔 물이 새요”, “근처에 전등이나 콘센트는 없어요”라고 한통의 질문에 답한다. 첫 되읽기 뒤에 “아니요, 욕실 말고 주방이에요”라고 정정한다. 주방으로 다시 안내하면 “네, 맞아요”, 추가 도움 질문에는 “없습니다”라고 말한다.
 2. 담당자 상세의 **보낸 문자**에서 접수번호와 관리사무소 번호를 보여 준다.
@@ -197,7 +220,7 @@ docker compose exec -T app python -m app.voice.video_demo --visit 2026-12-12T14:
 촬영 중 만든 접수를 지우고 기본 CSV의 접수 상태와 방문 일정으로 돌아갈 때 실행한다.
 
 ```powershell
-docker compose run --rm -T app python -m seed --reset-demo-tickets
+docker compose run --rm -T maintenance python -m seed --reset-demo-tickets
 ```
 
 가상 단지의 종료된 브라우저·시뮬레이터·테스트 통화와 해당 접수, 대화 기록, 문자 로그를 삭제한다. 기본 시드 접수의 상태와 일정은 `tickets.csv` 값으로 복원하고 해당 시드의 모의 문자 기록도 지운다. 외부 작업 키트를 썼다면 같은 `--data-dir`을 함께 지정한다.

@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.db.models import Call, CallTurn, Ticket
+from app.db.models import Call, CallTurn, Complex, Household, Ticket
+from app.home import COOKIE, signer
 from app.db.session import get_engine
 from app.dialog.endpoint import unfinished_utterance
 from app.dialog.slots import Slots
@@ -22,6 +23,19 @@ from app.main import app
 from app.voice import browser
 from app.voice.speech import Deepgram, SAMPLE_RATE, check_wav, finalized_transcript, join_wavs
 from app.voice.text_simulator import DEMO_UTTERANCES
+
+
+def authenticated_headers(sessions, monkeypatch):
+    monkeypatch.setenv("HOME_LINK_SECRET", uuid4().hex)
+    monkeypatch.setattr(browser, "web_engine", lambda role: get_engine())
+    with sessions.begin() as db:
+        site = Complex(name="통화 테스트", office_phone="02-0000-0000")
+        db.add(site)
+        db.flush()
+        home = Household(complex_id=site.id, building="101", unit="1203", mobile_phone="010-0000-1203")
+        db.add(home)
+        db.flush()
+        return {"Origin": "http://localhost:8000", "Cookie": f"{COOKIE}={signer().dumps(home.id)}"}
 
 
 def wav_bytes(sample_rate: int = SAMPLE_RATE, *, sample: bytes = bytes(2)) -> bytes:
@@ -133,7 +147,7 @@ def test_browser_channel_runs_intake_and_stores_playback_latency(monkeypatch, st
         sessions = sessionmaker(bind=connection, join_transaction_mode="create_savepoint")
         monkeypatch.setattr(browser, "sessionmaker", lambda **_: sessions)
         with TestClient(app, base_url="http://localhost:8000") as client:
-            with client.websocket_connect("ws://localhost:8000/call/ws", headers={"Origin": "http://localhost:8000"}) as socket:
+            with client.websocket_connect("ws://localhost:8000/call/ws", headers=authenticated_headers(sessions, monkeypatch)) as socket:
                 ready = socket.receive_json()
                 assert ready["streaming"] is streaming and ready["endpointMs"] == 900
                 for index in range(7):
@@ -241,7 +255,7 @@ def test_interruption_preserves_reply_and_next_utterance_during_synthesis(monkey
         sessions = sessionmaker(bind=connection, join_transaction_mode="create_savepoint")
         monkeypatch.setattr(browser, "sessionmaker", lambda **_: sessions)
         with TestClient(app, base_url="http://localhost:8000") as client:
-            with client.websocket_connect("ws://localhost:8000/call/ws", headers={"Origin": "http://localhost:8000"}) as socket:
+            with client.websocket_connect("ws://localhost:8000/call/ws", headers=authenticated_headers(sessions, monkeypatch)) as socket:
                 assert socket.receive_json()["streaming"] is streaming
                 reply = socket.receive_json()
                 assert "대화가 기록됩니다" in reply["text"]
@@ -297,7 +311,7 @@ def test_browser_streams_cached_wait_while_luna_is_still_running(monkeypatch):
         sessions = sessionmaker(bind=connection, join_transaction_mode="create_savepoint")
         monkeypatch.setattr(browser, "sessionmaker", lambda **_: sessions)
         with TestClient(app, base_url="http://localhost:8000") as client:
-            with client.websocket_connect("ws://localhost:8000/call/ws", headers={"Origin": "http://localhost:8000"}) as socket:
+            with client.websocket_connect("ws://localhost:8000/call/ws", headers=authenticated_headers(sessions, monkeypatch)) as socket:
                 assert socket.receive_json()["type"] == "ready"
                 greeting = socket.receive_json()
                 while socket.receive_json()["type"] == "chunk":
@@ -380,7 +394,7 @@ def test_browser_waits_for_hesitation_and_accepts_keypad_correction(monkeypatch,
         sessions = sessionmaker(bind=connection, join_transaction_mode="create_savepoint")
         monkeypatch.setattr(browser, "sessionmaker", lambda **_: sessions)
         with TestClient(app, base_url="http://localhost:8000") as client:
-            with client.websocket_connect("ws://localhost:8000/call/ws", headers={"Origin": "http://localhost:8000"}) as socket:
+            with client.websocket_connect("ws://localhost:8000/call/ws", headers=authenticated_headers(sessions, monkeypatch)) as socket:
                 ready = socket.receive_json()
                 assert ready["endpointMs"] == 900 and ready["hesitationMs"] == 650
 

@@ -1,11 +1,12 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST, korean_datetime
+from app.db.access import HouseholdSession
 from app.db.models import Call, Complex, ExtensionRequest, Facility, Household, VirtualDevice
 from app.dialog.schedule import meeting_time
 from app.sms.channels import MockSmsChannel
@@ -24,21 +25,25 @@ class ExtensionSubmission:
 
 def available_slots(db: Session, facility: Facility, home: Household, day: date, now: datetime) -> list[datetime]:
     start = meeting_time(day, 0)
-    occupied = dict(db.execute(
-        select(ExtensionRequest.scheduled_at, func.count())
-        .join(Household, ExtensionRequest.household_id == Household.id)
-        .where(
-            ExtensionRequest.kind == "reservation", ExtensionRequest.resource == facility.code,
-            Household.complex_id == home.complex_id, ExtensionRequest.scheduled_at >= start,
-            ExtensionRequest.scheduled_at < start + timedelta(days=3),
-        ).group_by(ExtensionRequest.scheduled_at)
-    ).all())
+    if isinstance(db, HouseholdSession):
+        full = set(db.scalars(text("SELECT * FROM ht_guard.full_slots(:room, :start)"),
+                              {"room": facility.code, "start": start}))
+    else:
+        # Maintenance simulators use a private test transaction without a web login.
+        full = set(db.scalars(
+            select(ExtensionRequest.scheduled_at).join(Household)
+            .where(
+                ExtensionRequest.kind == "reservation", ExtensionRequest.resource == facility.code,
+                Household.complex_id == home.complex_id, ExtensionRequest.scheduled_at >= start,
+                ExtensionRequest.scheduled_at < start + timedelta(days=3),
+            ).group_by(ExtensionRequest.scheduled_at).having(func.count() >= facility.capacity)
+        ))
     return [
         instant
         for offset in range(3)
         for hour in range(facility.opens, facility.closes)
         if (instant := meeting_time(day + timedelta(days=offset), hour)) > now
-        and occupied.get(instant, 0) < facility.capacity
+        and instant not in full
     ]
 
 
@@ -58,7 +63,9 @@ def save_extension(db: Session, call: Call, submission: ExtensionSubmission, now
         scheduled_at=submission.scheduled_at, detail=submission.detail, created_at=now,
     )
     if submission.kind == "reservation":
-        facility = db.get(Facility, submission.resource, with_for_update=True)
+        # Serialize capacity checks without granting the voice login UPDATE on facility.
+        db.execute(select(func.pg_advisory_xact_lock(9137, func.hashtext(submission.resource))))
+        facility = db.get(Facility, submission.resource)
         if facility is None or submission.scheduled_at not in available_slots(
             db, facility, home, submission.scheduled_at.astimezone(KST).date(), now,
         ):

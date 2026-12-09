@@ -9,15 +9,15 @@ from app.db.session import get_engine
 from app.home import signer
 
 
-def main():
-    if not os.getenv("HOME_LINK_SECRET", "").strip():
-        raise SystemExit("Set HOME_LINK_SECRET in .env and recreate the app first.")
+def demo_token() -> str:
+    if len(os.getenv("HOME_LINK_SECRET", "").strip()) < 32:
+        raise SystemExit("Set a random HOME_LINK_SECRET of at least 32 characters in .env first.")
     with Session(get_engine()) as db:
         household_id = db.scalars(select(Household.id).join(Complex).where(
             Complex.kapt_code == "HANTONG-DEMO", Household.building == "101", Household.unit == "1203",
         )).one()
-        print(f"/home?token={signer().dumps(household_id)}")
+        return signer().dumps(household_id)
 
 
 if __name__ == "__main__":
-    main()
+    print(f"/home?token={demo_token()}")

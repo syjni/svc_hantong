@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from anyio import from_thread
-from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import update
@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.actions.handoff import HandoffEvent
+from app.db.access import HouseholdSession, web_engine
 from app.db.models import CallTurn
 from app.db.session import get_engine
 from app.dialog.endpoint import hesitation_only
@@ -25,6 +26,7 @@ from app.dialog.state_machine import Dialog
 from app.dialog.templates import readback_opening, ticket_serial
 from app.llm.adapter import build_adapter
 from app.llm.contracts import DialogState
+from app.home import COOKIE, HEADERS, verified_id
 from app.voice.channels import Dtmf
 from app.voice.prepare_audio import FILLER, INVALID_AUDIO, LUNA_WAIT, TAKE_YOUR_TIME, TRY_AGAIN
 from app.voice.runtime import CallRuntime, InputDecision, run_call
@@ -50,11 +52,17 @@ def _origin_allowed(socket: WebSocket) -> bool:
 @router.get("/call", include_in_schema=False)
 def call_page(request: Request):
     try:
+        verified_id(request.cookies.get(COOKIE))
+        authenticated = True
+    except HTTPException:
+        authenticated = False
+    try:
         with Session(get_engine()) as db:
             complex_name = demo_complex_name(db)
-    except (KeyError, SQLAlchemyError):
+    except (KeyError, SQLAlchemyError, RuntimeError):
         complex_name = None
-    return templates.TemplateResponse(request=request, name="call.html", context={"complex_name": complex_name})
+    return templates.TemplateResponse(request=request, name="call.html", headers=HEADERS,
+                                      context={"complex_name": complex_name, "authenticated": authenticated})
 
 
 class BrowserChannel:
@@ -401,9 +409,10 @@ def measured_ms(ack: dict, field: str) -> int | None:
     return value if type(value) is int and 0 <= value <= 120_000 else None
 
 
-def _run_browser(socket: WebSocket) -> None:
-    sessions = sessionmaker(bind=get_engine())
-    runtime = CallRuntime(sessions, Dialog(build_adapter()), f"browser-{uuid4()}", from_number="010-0000-1203")
+def _run_browser(socket: WebSocket, household_id: int) -> None:
+    sessions = sessionmaker(bind=web_engine("ht_voice"), class_=HouseholdSession,
+                            info={"household_id": household_id})
+    runtime = CallRuntime(sessions, Dialog(build_adapter()), f"browser-{uuid4()}", household_id=household_id)
     channel = BrowserChannel(socket, runtime)
     runtime.dialog.on_llm_start = channel.play_luna_wait
     try:
@@ -418,9 +427,14 @@ async def browser_socket(socket: WebSocket):
     if not _origin_allowed(socket):
         await socket.close(1008)
         return
+    try:
+        household_id = verified_id(socket.cookies.get(COOKIE))
+    except HTTPException:
+        await socket.close(1008)
+        return
     await socket.accept()
     try:
-        await run_in_threadpool(_run_browser, socket)
+        await run_in_threadpool(_run_browser, socket, household_id)
     except WebSocketDisconnect:
         return
     except Exception:

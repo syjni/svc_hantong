@@ -26,11 +26,11 @@
     <main class="phone" id="main" data-active="false" data-phase="welcome" tabindex="-1">
       <header class="call__head">
         <p class="call__timer" id="call-time" role="timer" aria-label="통화 시간">00:00</p>
-        <p class="call__state" id="status" role="status">전화 연결 대기</p>
+        <p class="call__state" id="status" role="status">{{ '전화 연결 대기' if authenticated else '문자로 받은 입주민 홈 링크를 먼저 열어 주세요.' }}</p>
       </header>
 
       <div class="orb" id="call-orb" data-mode="idle">
-        {{ orb_button("한통에게 전화 걸기") }}
+        {{ orb_button("한통에게 전화 걸기", disabled=not authenticated) }}
         <span class="orb__alert" aria-hidden="true">⚠︎</span>
       </div>
       <div class="levels" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -44,7 +44,7 @@
         <div class="captions" id="caption" role="log" aria-label="통화 대화" tabindex="0">
           <div class="caption-empty">
             <p>무엇을 도와드릴까요?</p>
-            <p>살짝 톡 누르면 전화가 걸려요.</p>
+            {% if authenticated %}<p>살짝 톡 누르면 전화가 걸려요.</p>{% endif %}
           </div>
         </div>
       </section>
@@ -83,7 +83,7 @@
         </details>
 
         <div class="controls">
-          <button id="start" class="btn btn--call" type="button">
+          <button id="start" class="btn btn--call" type="button"{% if not authenticated %} disabled{% endif %}>
             <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h3.5l2 5-2.5 1.6a11.5 11.5 0 0 0 5.9 5.9l1.6-2.5 5 2V19a2 2 0 0 1-2 2A17 17 0 0 1 3 5.5a2 2 0 0 1 2-2z"/></svg>전화 걸기
           </button>
           <button id="end" class="btn call-end" type="button" disabled>

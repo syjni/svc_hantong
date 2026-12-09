@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: "${POSTGRES_DB:-hantong}"
       POSTGRES_USER: "${POSTGRES_USER:-hantong}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-hantong-local}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -14,16 +14,18 @@ services:
       retries: 15
 
   app:
+    image: hantong-app-app:latest
     build: .
-    environment:
-      DATABASE_URL: "${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-hantong}:${POSTGRES_PASSWORD:-hantong-local}@db:5432/${POSTGRES_DB:-hantong}}"
+    environment: &web_environment
+      WEB_DATABASE_URL: "${WEB_DATABASE_URL:-postgresql+psycopg://db:5432/${POSTGRES_DB:-hantong}}"
+      WEB_DB_KEY: "${WEB_DB_KEY:?Set WEB_DB_KEY in .env}"
       LLM_PROVIDER: "${LLM_PROVIDER:-rule}"
       LLM_MODEL: "${LLM_MODEL:-}"
       LLM_REASONING_EFFORT: "${LLM_REASONING_EFFORT:-}"
       LLM_API_KEY: "${LLM_API_KEY:-}"
       STAFF_PASSWORD: "${STAFF_PASSWORD:-}"
       STAFF_COOKIE_SECURE: "${STAFF_COOKIE_SECURE:-0}"
-      HOME_LINK_SECRET: "${HOME_LINK_SECRET:-}"
+      HOME_LINK_SECRET: "${HOME_LINK_SECRET:?Set HOME_LINK_SECRET in .env}"
       NOTICE_STALE_HOURS: "${NOTICE_STALE_HOURS:-24}"
       DEEPGRAM_API_KEY: "${DEEPGRAM_API_KEY:-}"
       BROWSER_STT: "${BROWSER_STT:-auto}"
@@ -52,6 +54,19 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
+
+  maintenance:
+    profiles: ["maintenance"]
+    image: hantong-app-app:latest
+    environment:
+      <<: *web_environment
+      DATABASE_URL: "${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-hantong}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hantong}}"
+    command: ["alembic", "current"]
+    volumes:
+      - voice_models:/voice-cache
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   postgres_data:
