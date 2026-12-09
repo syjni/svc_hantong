@@ -20,4 +20,4 @@
 
 ## 실행
 
-Docker Desktop 상태는 `docker desktop status`, DB 마이그레이션과 시드는 `README.md`의 실행 순서로 확인한다.
+Docker Desktop 상태는 `docker desktop status`, DB 마이그레이션과 시드는 `docs/local-development.md`의 실행 순서로 확인한다.

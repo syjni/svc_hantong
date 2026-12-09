@@ -390,3 +390,8 @@
 - `wrangler.jsonc`와 `cloudflare/worker.mjs`에 Dockerfile 빌드, 단일 컨테이너 기동 및 HTTP·WebSocket 전달을 구성했다. Worker는 지정한 공개 HTTPS 주소의 요청을 받으며 DB 소유자 DSN은 컨테이너에 전달하지 않는다.
 - Wrangler 4.172.1의 dry-run에서 Docker 이미지 빌드와 Worker 번들, Durable Object·Container 구성을 확인했다. 모의 Worker 환경에서 동시 요청의 컨테이너 기동 공유, WebSocket 응답 전달, 외부 호스트 거절을 확인했다.
 - 별도 로컬 PostgreSQL 18 데이터베이스에서 비슈퍼유저 DB 소유자로 마이그레이션, 웹 역할 설정, 가상 데이터 시드를 적용했다. 제한된 웹 역할로 상태 확인과 가상 입주민 링크 발급·홈 진입을 확인했다. GitHub 연결과 Cloudflare 계정의 실제 배포는 README의 절차로 진행한다.
+
+## 2026-12-10 공모전 제출용 README 정리
+
+- `ui-apply` README에 입주민과 관리사무소 화면, 126건 평가 결과, 로컬 실행 순서를 정리했다. 가상 접수 한 건의 시연 화면 네 장을 원본 그대로 연결했다.
+- 기존 개발·검증 가이드를 `docs/local-development.md`로 옮겼다. 실행 명령과 설명의 일치, README의 로컬 링크와 이미지 파일을 확인했다.
