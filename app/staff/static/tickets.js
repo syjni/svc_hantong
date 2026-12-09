@@ -2,6 +2,7 @@ const rows = document.querySelector('#ticket-rows');
 const summary = document.querySelector('#ticket-summary');
 const visibleCount = document.querySelector('#visible-ticket-count');
 const updates = document.querySelector('#ticket-updates');
+const visits = document.querySelector('#today-visits');
 const activeBadges = new Set();
 let lastSnapshot = rows.innerHTML;
 let loading = false;
@@ -24,12 +25,21 @@ async function refreshTickets() {
     if (!next) return;
     summary.innerHTML = page.querySelector('#ticket-summary').innerHTML;
     visibleCount.textContent = page.querySelector('#visible-ticket-count').textContent;
+    for (const count of page.querySelectorAll('[data-status-count]')) {
+      const current = document.querySelector(`[data-status-count="${CSS.escape(count.dataset.statusCount)}"]`);
+      current.textContent = count.textContent;
+    }
+    const nextVisits = page.querySelector('#today-visits');
+    if (visits.innerHTML !== nextVisits.innerHTML && !visits.contains(document.activeElement)) {
+      visits.replaceChildren(...nextVisits.childNodes);
+    }
     if (next.innerHTML === lastSnapshot) return;
 
-    const priorIds = new Set([...rows.rows].map(row => row.dataset.ticketId));
+    const priorIds = new Set([...rows.querySelectorAll('[data-ticket-id]')].map(row => row.dataset.ticketId));
     const focused = rows.contains(document.activeElement)
       ? document.activeElement.closest('[data-ticket-id]')?.dataset.ticketId : null;
-    const added = [...next.rows].map(row => row.dataset.ticketId).filter(id => id && !priorIds.has(id));
+    const added = [...next.querySelectorAll('[data-ticket-id]')].map(row => row.dataset.ticketId)
+      .filter(id => !priorIds.has(id));
     lastSnapshot = next.innerHTML;
     rows.replaceChildren(...next.childNodes);
     if (focused) rows.querySelector(`[data-ticket-id="${CSS.escape(focused)}"] a`)?.focus({preventScroll: true});

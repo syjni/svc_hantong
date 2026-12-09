@@ -1,0 +1,73 @@
+/* 한통 디자인 토큰 — 변수만. 모든 크기는 rem (html font-size 100% / 125% / 150%) */
+:root {
+  /* 바탕·글자 */
+  --c-bg: #F3F1ED;            /* 밝은 웜 그레이 바탕 */
+  --c-surface: #FFFFFF;       /* 카드 */
+  --c-surface-sunk: #ECE9E3;  /* 입력·눌린 칸 바탕 */
+  --c-desk: #DFDBD3;          /* 담당자 화면 바깥 바탕 (패널보다 한 톤 어둡게) */
+  --c-ink: #1D1F1C;           /* 본문·주 버튼(차콜) */
+  --c-ink-2: #464943;         /* 보조 글자 (흰 바탕 9.1:1) */
+  --c-line: #7D807A;          /* 버튼·입력 경계 (흰 바탕 4.0:1) */
+  --c-line-soft: #DDD9D2;     /* 장식용 구분선 (정보 전달 금지) */
+  --c-on-ink: #FFFFFF;
+
+  /* 세이지 그린 */
+  --c-sage-50: #EEF2EA;
+  --c-sage-100: #DCE6D5;      /* 그라데이션 밝은 톤 */
+  --c-sage-200: #C9D8C2;      /* 그라데이션 끝 톤 */
+  --c-sage-700: #2F4A35;      /* 글자·테두리용 진한 톤 */
+  --c-call: #2F6B47;          /* 전화 걸기 버튼 */
+
+  /* 브랜드 포인트 (작은 면적만) */
+  --c-wine: #8A1C3C;
+
+  /* 상태 */
+  --c-urgent: #C4122F;        /* 긴급 띠·테두리·끊기 버튼 */
+  --c-urgent-ink: #A50E26;    /* 긴급 글자 */
+  --c-urgent-50: #FDF0F1;     /* 긴급 배지 바탕(작은 면적만) */
+  --c-warn-bg: #FFF4D6;       /* 확인 중 / 확인 필요 */
+  --c-warn-ink: #7A4200;
+  --c-warn-line: #B07A1A;
+  --c-ok-bg: #E3ECDD;         /* 접수 / 방문 예정 / 완료 배지 */
+  --c-ok-ink: #2F4A35;
+  --c-focus: #1D1F1C;
+  --c-focus-on-dark: #FFFFFF;
+
+  /* 그라데이션 — 큰 카드·통화 상태·페이지 상단에만 */
+  --g-page-top: linear-gradient(180deg, #DCE6D5 0rem, #E9EEE4 12rem, #F3F1ED 26rem);
+  --g-card: linear-gradient(150deg, #EAF0E5 0%, #D3E0CC 60%, #C9D8C2 100%);
+  --g-call: linear-gradient(180deg, #D6E2CF 0%, #E8EEE3 45%, #F3F1ED 100%);
+
+  /* 글자 */
+  --font: "Pretendard", "Pretendard Variable", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --fs-xs: 1rem;        /* 16px — 배지 보조 등 최소 */
+  --fs-sm: 1.125rem;    /* 18px — 캡션 */
+  --fs-body: 1.25rem;   /* 20px — 본문 */
+  --fs-body-lg: 1.375rem; /* 22px — 입주민 본문 */
+  --fs-lead: 1.5rem;    /* 24px — 자막·강조 */
+  --fs-h3: 1.625rem;    /* 26px */
+  --fs-h2: 2rem;        /* 32px */
+  --fs-h1: 2.5rem;      /* 40px */
+  --fs-num: 3rem;       /* 48px — 요약 숫자 */
+  --fs-display: 3.25rem;/* 52px — 일정 시간 */
+  --lh: 1.6;
+  --lh-tight: 1.25;
+  --fw: 500;
+  --fw-strong: 700;
+  --fw-heavy: 800;
+
+  /* 간격 */
+  --s-1: 0.25rem; --s-2: 0.5rem; --s-3: 0.75rem; --s-4: 1rem;
+  --s-5: 1.25rem; --s-6: 1.5rem; --s-8: 2rem; --s-10: 2.5rem; --s-12: 3rem;
+
+  /* 크기 */
+  --h-btn: 3.5rem;      /* 56px 주 버튼 */
+  --h-btn-2: 3rem;      /* 48px 보조 버튼 */
+  --key: 4.75rem;       /* 76px 키패드 */
+  --key-end: 5rem;      /* 80px 끊기 */
+  --r-sm: 0.75rem; --r-md: 1.25rem; --r-card: 1.5rem; --r-lg: 1.75rem; --r-pill: 999px;
+  --stroke: 2px;
+  --focus-w: 3px;
+  --shadow-1: 0 1px 2px rgba(29, 31, 28, .06), 0 6px 20px rgba(29, 31, 28, .06);
+  --dur: .2s;
+}

@@ -13,14 +13,15 @@ from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import update
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.actions.handoff import HandoffEvent
 from app.db.models import CallTurn
 from app.db.session import get_engine
 from app.dialog.endpoint import hesitation_only
 from app.dialog.state_machine import Dialog
-from app.dialog.templates import readback_opening
+from app.dialog.templates import readback_opening, ticket_serial
 from app.llm.adapter import build_adapter
 from app.llm.contracts import DialogState
 from app.voice.channels import Dtmf
@@ -29,9 +30,10 @@ from app.voice.runtime import CallRuntime, InputDecision, run_call
 from app.voice.speech import (
     SLOW_TTS_SPEED, Deepgram, PromptCache, check_wav, endpointing_ms, finalized_transcript, join_wavs, recognizer, sentences, synthesizer,
 )
+from app.web_ui import SHARED_TEMPLATES, demo_complex_name
 
 DIRECTORY = Path(__file__).parent
-templates = Jinja2Templates(directory=DIRECTORY / "templates")
+templates = Jinja2Templates(directory=[DIRECTORY / "templates", SHARED_TEMPLATES])
 router = APIRouter()
 logger = logging.getLogger(__name__)
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
@@ -46,7 +48,12 @@ def _origin_allowed(socket: WebSocket) -> bool:
 
 @router.get("/call", include_in_schema=False)
 def call_page(request: Request):
-    return templates.TemplateResponse(request=request, name="call.html")
+    try:
+        with Session(get_engine()) as db:
+            complex_name = demo_complex_name(db)
+    except (KeyError, SQLAlchemyError):
+        complex_name = None
+    return templates.TemplateResponse(request=request, name="call.html", context={"complex_name": complex_name})
 
 
 class BrowserChannel:
@@ -243,7 +250,16 @@ class BrowserChannel:
 
     def send(self, text: str, *, slow: bool = False) -> None:
         final_at, self.stt_final_at = self.stt_final_at, None
-        self._audio(text, dialog_ms=round((perf_counter() - final_at) * 1000) if final_at is not None else None, slow=slow)
+        presentation = {}
+        if (event := self.runtime.pending_handoff) is not None and event.hazard_type is not None:
+            presentation["urgent"] = True
+        if self.runtime.receipt is not None:
+            ticket_no, status = self.runtime.receipt
+            presentation["receipt"] = {"number": ticket_serial(ticket_no) or ticket_no, "smsStatus": status}
+        self._audio(
+            text, dialog_ms=round((perf_counter() - final_at) * 1000) if final_at is not None else None,
+            slow=slow, presentation=presentation,
+        )
 
     def play_luna_wait(self) -> None:
         if self.stt_final_at is None or self.sent_luna_wait:
@@ -254,7 +270,7 @@ class BrowserChannel:
             self._send_json({"type": "waiting", "id": reply_id})
             self._chunk(audio, filler=True, filler_text=LUNA_WAIT, reply_id=reply_id)
 
-    def _audio(self, text: str, *, dialog_ms: int | None, slow: bool = False) -> None:
+    def _audio(self, text: str, *, dialog_ms: int | None, slow: bool = False, presentation: dict | None = None) -> None:
         self.reply_id += 1
         sent_wait, self.sent_luna_wait = self.sent_luna_wait, False
         resident_text, self.resident_text = self.resident_text, None
@@ -265,6 +281,7 @@ class BrowserChannel:
             "dialogMs": dialog_ms,
             "keypad": self.runtime.can_receive_dtmf,
             "llmCalled": self.runtime.dialog.llm_called if dialog_ms is not None else None,
+            **(presentation or {}),
         })
         if (
             not slow and not sent_wait and not self.readback_turn and dialog_ms is not None and parts[0][1] is None

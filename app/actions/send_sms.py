@@ -86,7 +86,7 @@ def queue_visit(db: Session, ticket: Ticket, visit_at: datetime, *, changed: boo
     return latest.id if latest and latest.status == "PENDING" else None
 
 
-def send_queued_sms(db: Session, sms_id: int) -> None:
+def send_queued_sms(db: Session, sms_id: int) -> str | None:
     try:
         # Commit the exclusive claim before contacting a provider. An uncertain request isn't replayed.
         with db.begin():
@@ -94,7 +94,7 @@ def send_queued_sms(db: Session, sms_id: int) -> None:
                 SMSLog.id == sms_id, SMSLog.status == "PENDING",
             ).values(status="SUBMITTING").returning(SMSLog.to_number, SMSLog.body)).one_or_none()
         if message is None:
-            return
+            return None
         try:
             result = build_sms_channel().send(message.to_number, message.body)
         except ValueError:
@@ -104,5 +104,7 @@ def send_queued_sms(db: Session, sms_id: int) -> None:
                 status=result.status, provider_id=result.provider_id,
                 sent_at=datetime.now(UTC) if result.status in {"SIMULATED", "ACCEPTED"} else None,
             ))
+        return result.status
     except SQLAlchemyError:
         logger.warning("Could not update SMS delivery state for log %s", sms_id)
+        return None

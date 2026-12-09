@@ -1,33 +1,37 @@
 {% extends "base.html" %}
 {% from "_labels.html" import residence %}
 {% block title %}확장 요청{% endblock %}
+{% block heading %}
+  <h1 class="ptitle">확장 요청</h1>
+{% endblock %}
 {% block content %}
-  <header class="page-heading"><h1>확장 요청</h1></header>
-  <nav class="request-kinds" aria-label="확장 요청 유형">
-    <a href="/staff/requests"{% if not selected_kind %} aria-current="page"{% endif %}>전체</a>
+  <dl class="metrics" aria-label="확장 요청 요약">
     {% for kind, label in kinds.items() %}
-      <a href="/staff/requests?kind={{ kind }}"{% if selected_kind == kind %} aria-current="page"{% endif %}>{{ label }}</a>
+      <div class="metric"><dt class="metric__label">{{ label }}</dt><dd class="metric__value">{{ counts[kind] }}<small>건</small></dd></div>
+    {% endfor %}
+  </dl>
+  <nav class="chips request-kinds" aria-label="확장 요청 유형">
+    <a class="chip" href="/staff/requests"{% if not selected_kind %} aria-current="page"{% endif %}>전체 <span class="chip__n">{{ counts.values()|sum }}</span></a>
+    {% for kind, label in kinds.items() %}
+      <a class="chip" href="/staff/requests?kind={{ kind }}"{% if selected_kind == kind %} aria-current="page"{% endif %}>{{ label }} <span class="chip__n">{{ counts[kind] }}</span></a>
     {% endfor %}
   </nav>
-  <ul class="notice-list" aria-label="확장 요청 목록">
+  <ul class="tgrid" aria-label="확장 요청 목록" role="list">
     {% for item, home in rows %}
-      <li class="panel notice-card">
-        <div class="badges">
-          <strong class="badge">{{ kinds[item.kind] }}</strong>
-          <span>{{ residence(home) }}</span>
-        </div>
-        <h2>{{ facilities.get(item.resource, item.resource) }}</h2>
+      <li class="tcard">
+        <div class="tcard__top"><strong class="badge badge--ext">{{ kinds[item.kind] }}</strong><span>{{ residence(home) }}</span></div>
+        <h2 class="tcard__title">{{ facilities.get(item.resource, item.resource) }}</h2>
         <p><strong>{{ item.scheduled_at|local_time if item.kind == 'reservation' else item.scheduled_at|local_time('%Y.%m.%d') }}</strong></p>
         {% if item.detail %}<p>{{ item.detail }}</p>{% endif %}
         {% if item.sms_status %}
-          <details>
+          <details class="fold">
             <summary>보낸 문자 · {{ sms_statuses[item.sms_status] }}</summary>
-            <p class="preserve-lines">{{ item.sms_body }}</p>
+            <p class="fold__body preserve-lines">{{ item.sms_body }}</p>
           </details>
         {% endif %}
       </li>
     {% else %}
-      <li class="panel empty">표시할 요청이 없어요.</li>
+      <li class="empty">표시할 요청이 없어요.</li>
     {% endfor %}
   </ul>
 {% endblock %}

@@ -4,16 +4,17 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
-from app.actions.deadline import KST
+from app.actions.deadline import KST, korean_datetime
+from app.web_ui import SHARED_TEMPLATES
 
 STAFF_DIRECTORY = Path(__file__).parent
-templates = Jinja2Templates(directory=STAFF_DIRECTORY / "templates")
+templates = Jinja2Templates(directory=[STAFF_DIRECTORY / "templates", SHARED_TEMPLATES])
 
 STATUSES = {
     "NEEDS_INFO": "확인 필요",
     "RECEIVED": "접수",
     "SCHEDULED": "방문 예정",
-    "DONE": "처리 완료",
+    "DONE": "완료",
 }
 HAZARDS = {
     "gas_leak": "가스",
@@ -61,6 +62,7 @@ templates.env.globals.update(statuses=STATUSES, hazards=HAZARDS, slot_names=SLOT
 
 
 def render(request: Request, name: str, *, status: int = 200, **context):
+    context["today_label"] = korean_datetime(datetime.now(KST), include_time=False, weekday=True)
     return templates.TemplateResponse(
         request=request, name=name, context=context, status_code=status,
         headers={"Cache-Control": "no-store"},

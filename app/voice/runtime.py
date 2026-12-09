@@ -81,6 +81,7 @@ class CallRuntime:
         self._ticket_cache: tuple[datetime, list[Ticket]] | None = None
         self.call_id: int | None = None
         self.saved: SavedTicket | None = None
+        self.receipt: tuple[str, str | None] | None = None
         self.closed = False
         self.last_reply_seq: int | None = None
         self.reply_slow = False
@@ -88,6 +89,10 @@ class CallRuntime:
         self._last_prompt_safety = False
         self._repeat_count = 0
         self._handoff_event: HandoffEvent | None = None
+
+    @property
+    def pending_handoff(self) -> HandoffEvent | None:
+        return self._handoff_event
 
     def start(self) -> str:
         if self.call_id is not None:
@@ -401,6 +406,7 @@ class CallRuntime:
         event = None
         reply_seq = None
         sms_id = None
+        receipt_number = None
         handoff_target = None
         handoff_reason = None
         extension_saved = False
@@ -474,6 +480,7 @@ class CallRuntime:
                             ticket = db.scalar(select(Ticket).where(Ticket.ticket_no == saved.ticket_no))
                             sms_id = queue_receipt(db, ticket) if ticket is not None else None
                             reply = receipt_confirmation(saved.ticket_no, saved.due_date, sms=sms_id is not None)
+                            receipt_number = saved.ticket_no
                         else:
                             self.dialog.state = DialogState.AS_SAVED
                             reply = reply or "담당자가 확인할 수 있게 남겼어요."
@@ -521,15 +528,18 @@ class CallRuntime:
             event = None
             reply_seq = None
             sms_id = None
+            receipt_number = None
         else:
             if extension_saved:
                 self.extension.reset()
 
+        delivery_status = None
         if sms_id is not None:
             with self.sessions() as db:
-                send_queued_sms(db, sms_id)
+                delivery_status = send_queued_sms(db, sms_id)
 
         self.closed = closing
+        self.receipt = (receipt_number, delivery_status) if receipt_number else None
         if saved is not None:
             self._ticket_cache = None
         self.saved = saved or self.saved

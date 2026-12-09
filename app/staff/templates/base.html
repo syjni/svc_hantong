@@ -1,32 +1,25 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-fs="0">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{% endblock %} · 한통</title>
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='tokens.css') }}">
+  <link rel="stylesheet" href="{{ url_for('shared_static', path='app.css') }}">
   <link rel="stylesheet" href="{{ url_for('staff_static', path='staff.css') }}">
+  <script defer src="{{ url_for('shared_static', path='ui.js') }}"></script>
   {% block scripts %}{% endblock %}
 </head>
-<body>
+<body class="desk">
   <a class="skip-link" href="#main">본문으로 이동</a>
-  <header class="site-header">
-    <div class="frame header-inner">
-      <a class="brand" href="/staff/tickets">한통</a>
-      <span class="brand-detail">담당자 화면</span>
-      {% if request.session.get("staff") %}
-        <nav aria-label="담당자 메뉴">
-          <a href="/staff/tickets"{% if section == "tickets" %} aria-current="page"{% endif %}>접수 목록</a>
-          <a href="/staff/notices"{% if section == "notices" %} aria-current="page"{% endif %}>공지 관리</a>
-          <a href="/staff/requests"{% if section == "requests" %} aria-current="page"{% endif %}>확장 요청</a>
-        </nav>
-        <form action="/staff/logout" method="post" class="header-logout">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button type="submit" class="subtle">로그아웃</button>
-        </form>
-      {% endif %}
-    </div>
-  </header>
-  <main class="frame" id="main">
+  {% include "partials/staff-deskbar.html" %}
+  <main class="panel" id="main" tabindex="-1">
+    {% if request.session.get("staff") %}
+      <div class="phead">
+        <div>{% block heading %}{% endblock %}</div>
+        {% include "partials/staff-tabs.html" %}
+      </div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 </body>

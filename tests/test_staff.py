@@ -138,7 +138,7 @@ def test_urgent_rows_precede_needs_info_and_received(sessions):
             page = await http.get("/staff/tickets")
             offsets = [page.text.index(code) for code in codes]
             assert offsets == sorted(offsets)
-            assert page.text.rfind('class="urgent-row"', 0, offsets[0]) != -1
+            assert page.text.rfind('class="tcard tcard--urgent"', 0, offsets[0]) != -1
             assert ">긴급<" in page.text
             filtered = await http.get("/staff/tickets", params={"status": "RECEIVED"})
             assert codes[2] in filtered.text and codes[0] not in filtered.text

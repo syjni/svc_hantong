@@ -8,10 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.actions.deadline import KST
 from app.actions.send_sms import queue_visit, send_queued_sms
-from app.db.models import Call, CallTurn, Household, SMSLog, Ticket
+from app.db.models import Call, CallTurn, Complex, Household, Notice, SMSLog, Ticket
 from app.db.session import get_engine
+from app.llm.contracts import DialogState
 from app.staff.auth import csrf_token, redirect, require_csrf, require_staff
 from app.staff.presentation import STATUSES, deadline_label, local_time, render, urgent_labels
+from app.web_ui import demo_complex_name
 
 router = APIRouter(prefix="/staff", dependencies=[Depends(require_staff)])
 
@@ -39,19 +41,39 @@ def list_tickets(request: Request, db: StaffDB, status: str = ""):
         query = query.where(Ticket.status == status)
     now = datetime.now(KST)
     today = datetime.combine(now.date(), time.min, KST)
-    urgent_count, needs_info_count, today_count = db.execute(select(
+    total_count, urgent_count, today_count, *state_totals = db.execute(select(
+        func.count(),
         func.count().filter(Ticket.urgent.is_(True)),
-        func.count().filter(Ticket.status == "NEEDS_INFO"),
         func.count().filter(Ticket.received_at >= today, Ticket.received_at < today + timedelta(days=1)),
+        *(func.count().filter(Ticket.status == key) for key in STATUSES),
     ).select_from(Ticket)).one()
     rows = [
         (ticket, home, urgent_labels(ticket.received_at, now, result) if ticket.urgent
          else deadline_label(ticket.due_date, now.date()))
         for ticket, home, result in db.execute(query)
     ]
+    visits = db.execute(
+        select(Ticket, Household).outerjoin(Household, Ticket.household_id == Household.id)
+        .where(Ticket.status == "SCHEDULED", Ticket.visit_at >= today, Ticket.visit_at < today + timedelta(days=1))
+        .order_by(Ticket.visit_at, Ticket.id)
+    ).all()
+    notice_starts = db.scalars(
+        select(Notice).join(Complex).where(
+            Complex.kapt_code == "HANTONG-DEMO", Notice.is_active.is_(True),
+            Notice.starts_at >= today, Notice.starts_at < today + timedelta(days=1),
+        ).order_by(Notice.starts_at, Notice.id)
+    )
+    schedule = [(ticket.visit_at, ticket, home, None) for ticket, home in visits]
+    schedule.extend((notice.starts_at, None, None, notice) for notice in notice_starts)
+    schedule.sort(key=lambda entry: entry[0])
+    average_latency = db.scalar(select(func.avg(CallTurn.response_latency_ms)).where(
+        CallTurn.created_at >= today, CallTurn.created_at < today + timedelta(days=1),
+    ))
     return render(
         request, "tickets.html", section="tickets", csrf=csrf_token(request), rows=rows,
-        selected_status=status, urgent_count=urgent_count, needs_info_count=needs_info_count, today_count=today_count,
+        complex_name=demo_complex_name(db), selected_status=status, total_count=total_count, urgent_count=urgent_count,
+        state_counts=dict(zip(STATUSES, state_totals, strict=True)), today_count=today_count,
+        now=now, schedule=schedule, average_seconds=round(average_latency / 1000, 1) if average_latency is not None else None,
     )
 
 
@@ -81,9 +103,16 @@ def _detail(
             )
             .order_by(CallTurn.seq, CallTurn.id)
         ).all()
+    resident_turns = [turn for turn in turns if turn.speaker == "resident"]
+    first_readback = next((turn.seq for turn in turns if turn.speaker == "hantong"
+                           and turn.state == DialogState.AS_CONFIRM), None)
+    corrections = [turn for turn in resident_turns if first_readback is not None
+                   and turn.seq is not None and turn.seq > first_readback and turn.state == DialogState.AS_CONFIRM]
     return render(
         request, "ticket.html", section="tickets", csrf=csrf_token(request), ticket=ticket,
         home=home, call=call, turns=turns, contact=contact, urgency=urgency, messages=messages,
+        complex_name=demo_complex_name(db), first_statement=resident_turns[0].text if resident_turns else None,
+        confirmation_turns=corrections,
         saved=saved, error=error, status=422 if error else 200,
         visit_date=local_time(ticket.visit_at, "%Y-%m-%d") if visit_date is None else visit_date,
         visit_time=local_time(ticket.visit_at, "%H:%M") if visit_time is None else visit_time,

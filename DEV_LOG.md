@@ -1,5 +1,39 @@
 # 개발 기록
 
+## 2026-12-09 KST · UI 적용 전 연결점
+
+- 시작점은 이미 커밋된 깨끗한 `main`의 `30546db`다. 같은 커밋에서 `ui-apply` 브랜치를 만들었다. 기존 커밋 사본에서 PostgreSQL 18에 연결해 `pytest -rs` 226개 통과, 건너뜀 0개를 확인했다 (14.70초).
+- 통화 `call.js`는 `#start`, `#end`, `#status`, `#caption`, `#call-time`, `#timings`, `#keypad [data-digit]`(`1`, `2`), `#engine`, `.caption-empty`를 사용한다. 자막에는 `.speech-bubble`과 `data-speaker`(`resident`, `hantong`)를 생성한다. 개발자 보기 컨테이너는 `#metrics`다.
+- `microphone.js`는 DOM에 접근하지 않는다. `/call/static/microphone.js`를 AudioWorklet으로 로드하고 `hantong-microphone` 프로세서의 포트에서 `{start, samples}`를 받는다. `/call/ws`가 오디오, DTMF, 재생 완료와 종료를 처리한다.
+- 목록 `tickets.js`는 `#ticket-rows`, `#ticket-summary`, `#visible-ticket-count`, `#ticket-updates`, `[data-ticket-id]`, `.new-ticket-badge`, `.is-new`를 쓴다. 각 행의 접수 링크에 포커스를 복원하며 현재 URL에서 3초마다 결과를 읽는다. 표의 `rows` 의존성은 카드 DOM의 `[data-ticket-id]` 조회로 바꿀 수 있다.
+- GET `/staff/tickets`의 `.filter`, `#status`, `name=status`와 `/staff/requests?kind=…`를 유지한다. GET 폼에는 CSRF가 없다.
+- POST `/staff/login`의 `#password` / `password`, `/staff/logout`의 `.header-logout`, `/staff/tickets/{id}`의 `#visit-date` / `visit_date`, `#visit-time` / `visit_time`, `/staff/notices` 및 `/staff/notices/{id}`의 `#notice-title` / `title`, `#body` / `body`, `#topic` / `topic`, `#building` / `building`, `#starts` / `starts_at`, `#ends` / `ends_at`, `is_active`, `notify_residents`를 유지한다. 모든 POST 폼의 `type=hidden name=csrf` 값은 서버 세션의 `{{ csrf }}`다.
+
+## 2026-12-09 KST · 한통 UI 적용
+
+### 변경 파일
+
+- 공통 정적 자산과 글자 크기 조각은 `app/static/{tokens.css,app.css,ui.js,fonts/}`, `app/templates/partials/fs-toggle.html`에 있다. `app/main.py`, `app/web_ui.py`, `pyproject.toml`에 경로와 배포 패키지를 연결했다. Pretendard는 첨부 WOFF2 4개와 [OFL](https://github.com/orioncactus/pretendard/blob/main/LICENSE)을 함께 제공한다.
+- 통화 화면은 `app/voice/templates/call.html`, `app/voice/static/{call.css,call.js,assets/orb.webp}`를 변경했다. `app/voice/{browser.py,runtime.py}`, `app/actions/send_sms.py`는 저장 결과와 긴급 인계를 브라우저에 표시하는 데 필요한 값을 전달한다. 마이크와 PCM 처리 경로는 기존 AudioWorklet을 쓴다.
+- 담당자 페이지는 `app/staff/templates/{base.html,login.html,tickets.html,ticket.html,notices.html,requests.html,_labels.html,partials/staff-deskbar.html,partials/staff-tabs.html}`을 변경했다. `app/staff/{presentation.py,tickets.py,notices.py,extensions.py}`, `app/staff/static/{staff.css,tickets.js,notices.js}`에 실제 집계·타임라인·카드 갱신·공지 미리보기를 연결했다. 목록의 기존 3초 갱신은 선택한 상태 필터를 유지한다.
+- `tests/test_staff.py`의 긴급 카드 테스트는 마크업 선택자 한 줄을 변경했다. 접수·공지·로그인·로그아웃 POST의 경로, 필드와 세션 CSRF 값은 기존 계약을 사용한다.
+
+### 시안과 달라진 항목
+
+- 구체는 ZIP의 `orb.webp`를 그대로 사용한다. 녹화용 `?rec=1`은 개발자 지연 표를 숨긴다. 시연 상태 전환과 예시 데이터는 ZIP에만 둔다.
+- 키패드의 1·2는 실제 DTMF 확인에 연결한다. 나머지 키는 현재 서버의 지원 범위에 맞춰 비활성화했다. 방문 일정은 서버가 저장하는 단일 시각을 그대로 입력한다.
+- 가상 담당자 개인 이름과 가스 업체 전화는 사용할 서버 값이 없다. 게시 통계에는 DB 공지 수와 최근 수정 시각을 표시한다. 전화로 안내한 공지 횟수는 별도 집계 기록이 필요하다.
+- 담당자 카드는 기존의 상태 필터와 정렬을 사용한다. 시안의 카드·표 전환, 동별 필터와 공지 간트에서 시간을 직접 바꾸는 조작은 시안의 별도 동작이다. 공지 기간은 기존 서버 양식으로 변경한다.
+- 접수 확인 화면은 선택 범위에 남겼다. 현재 접수 문자에는 본인 확인 화면으로 연결할 URL이 없다.
+
+### 검증 결과
+
+- Docker Desktop 엔진을 사용할 수 없어 로컬 PostgreSQL 18의 격리 DB에서 실행했다. 최종 `pytest -rs`는 226개 통과, 건너뜀 0개(19.75초)다. 기준선과 통과 개수가 같고, 빌드한 wheel에 공통 정적 파일과 템플릿이 포함되는 것도 확인했다.
+- 12월 9일 Chrome에서 합성 가상 발화를 마이크 입력 스트림에 넣고 기존 AudioWorklet·WebSocket·Whisper small·Supertonic·PostgreSQL 경로를 검증했다. 누수 되읽기에서 2번으로 정정하고 1번으로 동의한 HT-1209-005의 위치가 주방으로 저장됐고, 접수 문자는 `SIMULATED`였다. 담당자 화면에서 14:00로 저장하고 일정 문자 기록과 재전화의 “12월 9일 오후 2시” 응답을 확인했다.
+- 가스 냄새 발화는 HT-1209-006을 긴급 건으로 저장했다. 통화 구체가 경고 원으로 바뀌고 화면 안내가 서버에 기록된 문장과 일치했다. DB에 관리사무소 인계 이벤트가 남았고 담당자 목록 맨 위와 상세 긴급 대응 패널에서 확인했다.
+- 접수·방문 문자는 모의 발송으로, 관리사무소 연결은 앱의 인계 이벤트까지 검증했다. 짧은 합성 발화 “물이 새요”는 로컬 Whisper가 오인식해 같은 의미의 긴 가상 문장으로 다시 검증했다. 물리 마이크와 외부 전화망은 검증 범위에 포함되지 않았다.
+- `qa_app/`에 통화·접수 목록·접수 상세·공지 화면을 1440·960·390px × 글자 크기 3단계로 캡처한 PNG 36개를 저장했다. 되읽기·접수 문자·재조회·통화 긴급·담당자 긴급·공지 편집 화면 6개도 저장했다. 브라우저에서 전체 조합의 가로 넘침이 없고 통화 본문이 20px 이상, 버튼이 56px 이상임을 확인했다. 통화 상태·자막·버튼의 대표 전경색과 배경색 대비는 최소 4.5:1을 넘었다.
+
 ## 2026-12-08 KST · 실제 마이크 재측정과 머뭇거림
 
 - Nova-3 말 끝 기준은 900ms, 미완성 발화 추가 대기는 650ms였다. 첫 통화에서는 머뭇거림과 누수 신고가 “그 그 물이 새요” 한 턴으로 기록됐고 첫 소리는 1,610ms였다. 중간 쉼의 길이는 따로 계측하지 않았다.

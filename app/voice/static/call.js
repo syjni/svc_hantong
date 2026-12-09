@@ -5,12 +5,40 @@ const caption = document.querySelector('#caption');
 const clock = document.querySelector('#call-time');
 const timings = document.querySelector('#timings');
 const keypad = document.querySelector('#keypad');
-const keys = keypad.querySelectorAll('[data-digit]');
+const keys = keypad.querySelectorAll('[data-digit="1"], [data-digit="2"]');
+const phone = document.querySelector('.phone');
+const orb = document.querySelector('#call-orb');
+const keypadPanel = document.querySelector('#call-keypad');
+const confirmation = document.querySelector('#confirm-heading');
+const urgent = document.querySelector('#call-urgent');
+const urgentMessage = document.querySelector('#call-urgent-message');
+const receipt = document.querySelector('#call-receipt');
 const RATE = 16000;
 let active;
 
+function setStatus(call, mode, message) {
+  orb.dataset.mode = call.urgent ? 'urgent' : mode;
+  status.classList.toggle('call__state--urgent', Boolean(call.urgent));
+  status.textContent = call.urgent ? `긴급 인계 · ${message}` : message;
+}
+
 function enableKeypad(enabled = false) {
   keys.forEach(key => { key.disabled = !enabled; });
+  keypad.classList.toggle('is-dim', enabled);
+  confirmation.hidden = !enabled;
+  if (enabled) keypadPanel.open = true;
+}
+
+function showReceipt({number, smsStatus}) {
+  const labels = {
+    SIMULATED: '접수 문자 · 모의 발송',
+    ACCEPTED: '접수 문자 · 발송 업체 접수',
+    FAILED: '접수 문자 · 발송 실패',
+    UNCONFIRMED: '접수 문자 · 발송 결과 미확인',
+  };
+  document.querySelector('#call-receipt-number').textContent = number;
+  document.querySelector('#call-receipt-status').textContent = labels[smsStatus] ?? '';
+  receipt.hidden = false;
 }
 
 function showCaption(speaker, text) {
@@ -25,13 +53,12 @@ function showCaption(speaker, text) {
   line.textContent = text;
   bubble.append(name, line);
   caption.append(bubble);
-  const viewport = caption.getBoundingClientRect();
-  const message = bubble.getBoundingClientRect();
-  if (message.height > caption.clientHeight - 12) {
-    caption.scrollTop += message.top - viewport.top - 6;
-  } else {
-    caption.scrollTop += Math.max(0, message.bottom - viewport.bottom + 6);
-  }
+  if (caption.children.length > 3) caption.firstElementChild.remove();
+  [...caption.children].forEach((item, index) => {
+    const age = caption.children.length - index - 1;
+    item.classList.toggle('is-old1', age === 1);
+    item.classList.toggle('is-old2', age === 2);
+  });
 }
 
 function updateClock(call) {
@@ -107,7 +134,8 @@ function receiveMic(call, chunk) {
   if (call.voicedFrames < RATE * 0.06) return;
 
   call.listening = false;
-  status.textContent = '말씀을 확인하고 있어요.';
+  enableKeypad();
+  setStatus(call, 'thinking', '말씀을 확인하고 있어요.');
   call.socket.send(encodeWav(frames));
 }
 
@@ -137,9 +165,10 @@ async function queueAudio(call, reply, chunk, audio) {
   if (!chunk.filler) reply.contentSound ??= start + audibleOffset(decoded, chunk.contentOffset ?? 0);
   if (!chunk.filler && !reply.captioned) {
     showCaption('hantong', reply.text);
+    if (reply.receipt) showReceipt(reply.receipt);
     reply.captioned = true;
   }
-  status.textContent = chunk.filler ? (chunk.fillerText ?? '확인할게요.') : '한통이 말하고 있어요.';
+  setStatus(call, 'speaking', chunk.filler ? (chunk.fillerText ?? '확인할게요.') : '한통이 말하고 있어요.');
   reply.ended = new Promise(resolve => { source.onended = resolve; });
   source.start(start);
 }
@@ -157,9 +186,10 @@ async function finishReply(call, reply, done) {
   const contentMs = fromSpeechEnd(reply.contentSound);
   const sttMs = reply.dialogMs === null ? null : call.sttMs;
   if (latencyMs !== null) {
-    const row = document.createElement('li');
-    row.textContent = `첫 소리 ${latencyMs}ms · 본답 ${contentMs}ms · STT 확정 ${sttMs}ms · 상태기계/LLM ${reply.dialogMs}ms · LLM ${reply.llmCalled ? '호출' : '미호출'} · TTS 첫 바이트 ${done.ttsMs}ms`;
-    timings.append(row);
+    const row = timings.insertRow();
+    for (const value of [latencyMs, contentMs, sttMs, reply.dialogMs, reply.llmCalled ? '호출' : '미호출', done.ttsMs]) {
+      row.insertCell().textContent = value ?? '—';
+    }
   }
   call.socket.send(JSON.stringify({type: 'played', id: reply.id, latencyMs, contentMs, sttMs}));
   call.speechEnd = null;
@@ -170,7 +200,7 @@ async function finishReply(call, reply, done) {
   if (!reply.closed) {
     call.listening = true;
     enableKeypad(reply.keypad);
-    status.textContent = '듣고 있어요. 말씀해 주세요.';
+    setStatus(call, 'listening', reply.keypad ? '1번 또는 2번을 눌러도 돼요.' : '듣고 있어요. 말씀해 주세요.');
   }
 }
 
@@ -181,20 +211,27 @@ function cleanup(call, message) {
   call.socket?.close();
   call.stream?.getTracks().forEach(track => track.stop());
   call.context?.close();
+  const restoreFocus = document.activeElement === endButton;
   startButton.disabled = false;
   endButton.disabled = true;
+  phone.dataset.active = 'false';
+  keypadPanel.hidden = true;
+  keypadPanel.open = false;
+  if (restoreFocus) startButton.focus();
   enableKeypad();
-  status.textContent = message;
+  setStatus(call, 'idle', message);
 }
 
 startButton.addEventListener('click', async () => {
   const call = {listening: false, preRoll: [], frames: null, lastVoice: null, speechEnd: null, sttMs: null};
   active = call;
   startButton.disabled = true;
+  urgent.hidden = true;
+  receipt.hidden = true;
   clock.textContent = '00:00';
   caption.replaceChildren();
   timings.replaceChildren();
-  status.textContent = '마이크를 준비하고 있어요.';
+  setStatus(call, 'idle', '마이크를 준비하고 있어요.');
   try {
     call.context = new AudioContext({sampleRate: RATE});
     await call.context.resume();
@@ -209,7 +246,9 @@ startButton.addEventListener('click', async () => {
     call.socket = new WebSocket(url);
     call.socket.binaryType = 'arraybuffer';
     endButton.disabled = false;
-    status.textContent = '음성 모델을 준비하고 있어요.';
+    phone.dataset.active = 'true';
+    if (document.activeElement === startButton) endButton.focus();
+    setStatus(call, 'idle', '음성 모델을 준비하고 있어요.');
     call.socket.onmessage = event => {
       if (typeof event.data !== 'string') {
         const {reply, chunk} = call;
@@ -223,13 +262,14 @@ startButton.addEventListener('click', async () => {
         call.endpointMs = message.endpointMs;
         call.connectedAt = performance.now();
         call.timer = setInterval(() => updateClock(call), 250);
+        keypadPanel.hidden = false;
         document.querySelector('#engine').textContent = `${message.stt} · 말 끝 기준 ${message.endpointMs}ms · 머뭇거림 ${message.hesitationMs}ms 추가`;
       }
       if (message.type === 'continueListening') {
         call.continuing = true;
         call.listening = true;
         call.lastVoice = null;
-        status.textContent = '듣고 있어요. 계속 말씀해 주세요.';
+        setStatus(call, 'listening', '듣고 있어요. 계속 말씀해 주세요.');
       }
       if (message.type === 'heard') {
         call.listening = false;
@@ -237,12 +277,20 @@ startButton.addEventListener('click', async () => {
         const end = call.lastVoice === null ? null : outputTime(call.context, call.lastVoice / RATE);
         call.speechEnd = end;
         call.sttMs = end === null ? null : Math.max(0, Math.round(performance.now() - end));
-        status.textContent = '말씀을 확인하고 있어요.';
+        setStatus(call, 'thinking', '말씀을 확인하고 있어요.');
       }
       if (message.type === 'waiting' || message.type === 'reply') {
         call.listening = false;
         enableKeypad();
-        if (message.type === 'reply') showCaption('resident', message.residentText);
+        if (message.type === 'reply') {
+          showCaption('resident', message.residentText);
+          if (message.urgent) {
+            call.urgent = true;
+            urgent.hidden = false;
+            urgentMessage.textContent = message.text;
+          }
+        }
+        setStatus(call, 'thinking', '응답을 준비하고 있어요.');
         if (call.reply?.id === message.id) Object.assign(call.reply, message);
         else call.reply = {...message, queue: Promise.resolve()};
       }
@@ -263,12 +311,14 @@ keys.forEach(key => key.addEventListener('click', () => {
   if (key.disabled || !call?.listening || call.socket.readyState !== WebSocket.OPEN) return;
   call.listening = false;
   enableKeypad();
+  setStatus(call, 'thinking', '확인하고 있어요.');
   call.socket.send(JSON.stringify({type: 'dtmf', digit: key.dataset.digit}));
 }));
 
 endButton.addEventListener('click', () => {
   if (active?.listening && active.socket?.readyState === WebSocket.OPEN) {
     active.listening = false;
+    enableKeypad();
     active.socket.send(JSON.stringify({type: 'end'}));
   } else if (active) {
     cleanup(active, '통화가 끝났어요.');

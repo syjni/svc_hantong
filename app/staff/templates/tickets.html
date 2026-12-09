@@ -1,77 +1,109 @@
 {% extends "base.html" %}
-{% from "_labels.html" import status as status_badge, urgent, residence %}
+{% from "_labels.html" import status as status_badge, urgent, residence, ticket_type %}
 {% block title %}접수 목록{% endblock %}
 {% block scripts %}<script type="module" src="{{ url_for('staff_static', path='tickets.js') }}"></script>{% endblock %}
+{% block heading %}
+  <h1 class="ptitle">접수 현황</h1>
+  <p class="wcard__sub" id="visible-ticket-count">목록 {{ rows|length }}건</p>
+{% endblock %}
+{% macro now_row(now) %}
+  <li class="vtl__row vtl__row--now">
+    <time class="vtl__time" datetime="{{ now.isoformat(timespec='minutes') }}">{{ now|local_time("%H:%M") }}</time>
+    <span class="vtl__dot" aria-hidden="true"></span><span class="vtl__now">지금</span>
+  </li>
+{% endmacro %}
 {% block content %}
-  <header class="page-heading split list-heading">
-    <div>
-      <h1>접수 목록</h1>
-      <p class="context" id="visible-ticket-count">목록 {{ rows|length }}건</p>
-    </div>
+  <dl id="ticket-summary" class="metrics" aria-label="접수 요약">
+    <div class="metric"><dt class="metric__label">{{ urgent() }}</dt><dd class="metric__value metric__value--urgent">{{ urgent_count }}<small>건</small></dd></div>
+    <div class="metric"><dt class="metric__label">{{ status_badge("NEEDS_INFO") }}</dt><dd class="metric__value">{{ state_counts.NEEDS_INFO }}<small>건</small></dd></div>
+    <div class="metric"><dt class="metric__label">오늘 접수</dt><dd class="metric__value">{{ today_count }}<small>건</small></dd></div>
+    <div class="metric"><dt class="metric__label">방문 예정</dt><dd class="metric__value">{{ state_counts.SCHEDULED }}<small>건</small></dd></div>
+    <div class="metric"><dt class="metric__label">오늘 평균 응답</dt><dd class="metric__value">{% if average_seconds is not none %}{{ average_seconds }}<small>초</small>{% else %}<span class="metric__value--text">기록 없음</span>{% endif %}</dd></div>
+  </dl>
+
+  <div class="filter-bar">
+    <nav class="chips" aria-label="접수 상태 필터">
+      <a class="chip" href="/staff/tickets"{% if not selected_status %} aria-current="page"{% endif %}>전체 <span class="chip__n" data-status-count="">{{ total_count }}</span></a>
+      {% for value, label in statuses.items() %}
+        <a class="chip" href="/staff/tickets?status={{ value }}"{% if selected_status == value %} aria-current="page"{% endif %}>{{ label }} <span class="chip__n" data-status-count="{{ value }}">{{ state_counts[value] }}</span></a>
+      {% endfor %}
+    </nav>
     <form action="/staff/tickets" method="get" class="filter">
-      <label for="status">접수 상태</label>
-      <select id="status" name="status">
+      <label class="sr-only" for="status">접수 상태</label>
+      <select class="input" id="status" name="status">
         <option value="">전체 상태</option>
         {% for value, label in statuses.items() %}
           <option value="{{ value }}"{% if selected_status == value %} selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
-      <button class="secondary" type="submit">적용</button>
+      <button class="pbtn pbtn--line" type="submit">적용</button>
     </form>
-  </header>
+  </div>
 
-  <dl id="ticket-summary" class="ticket-summary" aria-label="접수 요약">
-    <div class="summary-card summary-urgent"><dt>긴급</dt><dd>{{ urgent_count }}<span>건</span></dd></div>
-    <div class="summary-card summary-check"><dt>확인 필요</dt><dd>{{ needs_info_count }}<span>건</span></dd></div>
-    <div class="summary-card summary-today"><dt>오늘 접수</dt><dd>{{ today_count }}<span>건</span></dd></div>
-  </dl>
   <p id="ticket-updates" class="sr-only" role="status"></p>
-  <div class="panel table-panel" role="region" aria-label="접수 내역 표" tabindex="0">
-    <table role="table">
-      <caption class="sr-only">긴급, 확인 필요, 접수 순으로 정렬된 접수 내역</caption>
-      <thead>
-        <tr>
-          <th scope="col">상태</th>
-          <th scope="col">접수번호</th>
-          <th scope="col">세대</th>
-          <th scope="col">하자 유형</th>
-          <th scope="col">접수일</th>
-          <th scope="col">기한·인계</th>
-          <th scope="col">방문 일정</th>
-        </tr>
-      </thead>
-      <tbody id="ticket-rows" role="rowgroup">
-        {% for ticket, home, timing in rows %}
-          <tr class="{% if ticket.urgent %}urgent-row{% endif %}" role="row" data-ticket-id="{{ ticket.id }}">
-            <td role="cell">
+  <div class="dash">
+    <ul id="ticket-rows" class="tgrid" aria-label="접수 내역" role="list">
+      {% for ticket, home, timing in rows %}
+        <li class="tcard{% if ticket.urgent %} tcard--urgent{% endif %}" data-ticket-id="{{ ticket.id }}">
+          <div class="tcard__main">
+            <div class="tcard__top">
               <div class="badges">
                 {% if ticket.urgent %}{{ urgent() }}{% endif %}
                 {{ status_badge(ticket.status) }}
+                <span class="new-ticket-badge badge badge--ok" hidden>새 접수</span>
               </div>
-            </td>
-            <td role="cell"><a class="ticket-link" href="/staff/tickets/{{ ticket.id }}">{{ ticket.ticket_no }}</a>
-              <span class="new-ticket-badge" hidden>새 접수</span></td>
-            <td role="cell" data-label="세대">{{ residence(home) }}</td>
-            <td role="cell" data-label="하자 유형">
-              {{ ticket.defect_type or hazards.get(ticket.hazard_type, "유형 미확인") }}
-              {% if ticket.needs_site_check %}<span class="cell-note">현장 확인 필요</span>{% endif %}
-            </td>
-            <td role="cell" class="date-cell" data-label="접수일">{{ ticket.received_at|local_time("%m.%d") or "미확인" }}</td>
-            <td role="cell" data-label="기한·인계">
-              {% if ticket.urgent %}
-                <strong class="urgent-ink">{{ timing[0] }}</strong>
-                <span class="cell-note">{{ timing[1] }}</span>
+              <span class="muted">{{ ticket.received_at|local_time("%m.%d") or "미확인" }}</span>
+            </div>
+            <p class="tcard__unit">{{ residence(home) }} <span aria-hidden="true">·</span> {{ ticket.ticket_no }}</p>
+            <h2 class="tcard__title"><a class="ticket-link" href="/staff/tickets/{{ ticket.id }}" aria-label="{{ ticket.ticket_no }} {{ ticket_type(ticket) }} 상세">{{ ticket_type(ticket) }}</a></h2>
+            {% if ticket.symptom %}<p class="tcard__quote">{{ ticket.symptom }}</p>{% endif %}
+            {% if ticket.needs_site_check %}<p class="muted">현장 확인 필요</p>{% endif %}
+            {% if ticket.urgent %}
+              <p class="tcard__elapsed">{{ timing[0] }} · {{ timing[1] }}</p>
+            {% endif %}
+          </div>
+          <div class="tcard__foot">
+            {% if ticket.visit_at %}
+              <span class="tpill tpill--ok">방문 {{ ticket.visit_at|local_time("%m.%d %H:%M") }}</span>
+            {% elif not ticket.urgent and ticket.status != "DONE" %}
+              <span class="tpill{% if timing[1] != 'normal' %} tpill--warn{% endif %}">기한 {{ ticket.due_date.strftime("%m.%d") }} · {{ timing[0] }}</span>
+            {% endif %}
+          </div>
+        </li>
+      {% else %}
+        <li class="empty">표시할 접수 내역이 없어요.</li>
+      {% endfor %}
+    </ul>
+
+    <aside class="wcard sticky" aria-labelledby="today-visits-title">
+      <h2 class="wcard__title" id="today-visits-title">오늘 일정</h2>
+      <ul class="vtl" id="today-visits" role="list">
+        {% set timeline = namespace(marked_now=false) %}
+        {% for starts_at, ticket, home, notice in schedule %}
+          {% if not timeline.marked_now and starts_at >= now %}
+            {{ now_row(now) }}
+            {% set timeline.marked_now = true %}
+          {% endif %}
+          <li class="vtl__row has-event">
+            <time class="vtl__time" datetime="{{ starts_at.isoformat() }}">{{ starts_at|local_time("%H:%M") }}</time>
+            <span class="vtl__dot" aria-hidden="true"></span>
+            <div class="vtl__events">
+              {% if ticket %}
+                <a class="vev" href="/staff/tickets/{{ ticket.id }}">
+                  <strong>{{ residence(home) }}</strong><span>{{ ticket_type(ticket) }} · {{ ticket.ticket_no }}</span>
+                </a>
               {% else %}
-                <span class="deadline {{ timing[1] }}">{{ timing[0] }}</span>
-                <span class="cell-note">{{ ticket.due_date.strftime("%m.%d") }}</span>
+                <a class="vev" href="/staff/notices?edit={{ notice.id }}#notice-form">
+                  <strong>{{ notice.title }}</strong><span>공지 · {{ notice.building ~ "동" if notice.building else "단지 전체" }}</span>
+                </a>
               {% endif %}
-            </td>
-            <td role="cell" class="date-cell" data-label="방문 일정">{{ ticket.visit_at|local_time("%m.%d %H:%M") or "미정" }}</td>
-          </tr>
+            </div>
+          </li>
         {% else %}
-          <tr><td colspan="7" class="empty">표시할 접수 내역이 없어요.</td></tr>
+          <li class="muted">오늘 등록된 일정이 없어요.</li>
         {% endfor %}
-      </tbody>
-    </table>
+        {% if schedule and not timeline.marked_now %}{{ now_row(now) }}{% endif %}
+      </ul>
+    </aside>
   </div>
 {% endblock %}

@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db.models import ExtensionRequest, Facility, Household
 from app.staff.auth import csrf_token, require_staff
 from app.staff.presentation import render
 from app.staff.tickets import StaffDB
+from app.web_ui import demo_complex_name
 
 router = APIRouter(prefix="/staff", dependencies=[Depends(require_staff)])
 KINDS = {"reservation": "예약", "service": "생활 서비스", "vehicle": "차량"}
@@ -21,7 +22,12 @@ def list_requests(request: Request, db: StaffDB, kind: str = ""):
     if kind:
         query = query.where(ExtensionRequest.kind == kind)
     facilities = {facility.code: facility.name for facility in db.scalars(select(Facility))}
+    counts = dict.fromkeys(KINDS, 0)
+    counts.update(db.execute(
+        select(ExtensionRequest.kind, func.count()).where(ExtensionRequest.kind.in_(KINDS))
+        .group_by(ExtensionRequest.kind)
+    ).all())
     return render(
         request, "requests.html", section="requests", csrf=csrf_token(request), rows=db.execute(query).all(),
-        kinds=KINDS, facilities=facilities, selected_kind=kind,
+        complex_name=demo_complex_name(db), kinds=KINDS, counts=counts, facilities=facilities, selected_kind=kind,
     )

@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
+from itertools import groupby
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -63,9 +64,32 @@ def _page(
         select(NoticeSMS.notice_id, func.count().label("total"), func.min(NoticeSMS.body).label("body"))
         .join(Notice).where(Notice.complex_id == complex_id).group_by(NoticeSMS.notice_id)
     ).all()
+    now = datetime.now(KST)
+    day_start = datetime.combine(now.date(), time.min, KST)
+    day_end = day_start + timedelta(days=1)
+    today, other = [], []
+    states = {}
+    for notice in entries:
+        upcoming = notice.starts_at is not None and notice.starts_at > now
+        expired = notice.ends_at is not None and notice.ends_at <= now
+        states[notice.id] = (
+            "private" if not notice.is_active else "expired" if expired else "upcoming" if upcoming else "live"
+        )
+        during_day = (notice.is_active
+                      and (notice.starts_at is None or notice.starts_at < day_end)
+                      and (notice.ends_at is None or notice.ends_at > day_start))
+        (today if during_day else other).append(notice)
+    today.sort(key=lambda notice: (notice.building or "", notice.starts_at or datetime.min.replace(tzinfo=UTC)))
+    today_by_building = [
+        (building, list(notices)) for building, notices in groupby(today, key=lambda notice: notice.building)
+    ]
+    complex_ = db.get(Complex, complex_id)
     return render(
         request, "notices.html", section="notices", csrf=csrf_token(request), entries=entries, form=form,
         editing=editing, topics=TOPICS, buildings=BUILDINGS, saved=saved, error=error,
+        today_by_building=today_by_building, other=other, states=states,
+        counts={state: list(states.values()).count(state) for state in ("live", "upcoming")},
+        complex_name=complex_.name, office_phone=complex_.office_phone,
         sent={message.notice_id: message for message in sent}, notified=notified,
         status=422 if error else 200,
     )
