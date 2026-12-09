@@ -57,6 +57,14 @@ def urgent_labels(received_at: datetime | None, now: datetime, transfer_result: 
     return elapsed, "연결됨" if transfer_result == "completed" else "연결 요청됨"
 
 
+def hazard_utterance(summary: str | None) -> str | None:
+    prefix = "위험 발화 "
+    return next(
+        (line.removeprefix(prefix).strip() for line in (summary or "").splitlines() if line.startswith(prefix)),
+        None,
+    )
+
+
 templates.env.filters["local_time"] = local_time
 templates.env.globals.update(statuses=STATUSES, hazards=HAZARDS, slot_names=SLOT_NAMES, sms_statuses=SMS_STATUSES)
 

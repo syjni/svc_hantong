@@ -170,8 +170,10 @@ tr:last-child td:last-child { border-bottom-right-radius: 16px; }
 .quote, .visit-card { background: var(--c-sage-50); }
 .visit-card { background: var(--g-card); }
 .visit-card > p { margin: -6px 0 10px; }
-.banner, .wcard--urgent { background: var(--c-urgent-50); color: var(--c-urgent-ink); }
-.banner { display: flex; gap: 18px; align-items: center; }
+.banner, .wcard--urgent { background: var(--c-urgent-50); }
+.banner { display: flex; gap: 18px; align-items: center; color: var(--c-urgent-ink); }
+.wcard--urgent .wcard__title { color: var(--c-urgent-ink); }
+.wcard--urgent p + p { margin-top: 5px; }
 .banner__text { font-size: 15px; font-weight: 500; }
 .dash--detail:has(.wcard--urgent) #details ~ .data-grid > div:first-child { grid-column: span 2; }
 .flow { margin-left: 9px; }

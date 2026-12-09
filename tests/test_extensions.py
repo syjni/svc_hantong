@@ -170,10 +170,10 @@ def test_staff_list_displays_extension_badges_and_mock_message(context, monkeypa
             listing = client.get("/staff/requests")
             assert listing.status_code == 200 and "보낸 문자 · 모의 발송" in listing.text
             assert "헬스장" in listing.text and "2026.12.09 09:00" in listing.text
-            assert "생활 서비스" in listing.text and "욕실 청소요" in listing.text
+            assert "생활 서비스" in listing.text and "청소 · 욕실 청소</td>" in listing.text
             assert ">차량</strong>" in listing.text and "12가3456" in listing.text
             filtered = client.get("/staff/requests?kind=service")
-            assert filtered.status_code == 200 and "욕실 청소요" in filtered.text
+            assert filtered.status_code == 200 and "청소 · 욕실 청소</td>" in filtered.text
             assert "헬스장" not in filtered.text
     finally:
         app.dependency_overrides.pop(staff_db)

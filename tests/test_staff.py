@@ -148,10 +148,17 @@ def test_urgent_rows_precede_needs_info_and_received(sessions):
 def test_urgent_ticket_shows_elapsed_time_and_connection_result(sessions):
     with sessions.begin() as db:
         home = Household(building="101", unit="1203", mobile_phone="010-0000-1203")
-        pending = Call(transfer_target="office")
+        pending = Call(transfer_target="office", summary=(
+            "위험 표현 (가스) · 101동 1203호\n확인된 접수 항목 없음\n위험 발화 부엌에서 가스 냄새가 나요."
+        ))
         connected = Call(transfer_target="office", transfer_result="completed")
         db.add_all([home, pending, connected])
         db.flush()
+        db.add_all([
+            CallTurn(call_id=pending.id, seq=1, speaker="resident", text="안녕하세요."),
+            CallTurn(call_id=connected.id, seq=3, speaker="resident", text="두 번째 말"),
+            CallTurn(call_id=connected.id, seq=2, speaker="resident", text="콘센트에 불꽃이 튀어요."),
+        ])
         started = datetime.now(KST) - timedelta(minutes=7, seconds=15)
         first = make_ticket(db, "NEEDS_INFO", urgent=True, hazard_type="gas_leak", call_id=pending.id, household_id=home.id, received_at=started)
         second = make_ticket(db, "NEEDS_INFO", urgent=True, hazard_type="electric", call_id=connected.id, received_at=started)
@@ -163,9 +170,17 @@ def test_urgent_ticket_shows_elapsed_time_and_connection_result(sessions):
             listing = await http.get("/staff/tickets")
             assert "접수 후 7분" in listing.text
             assert "연결 요청됨" in listing.text and "연결됨" in listing.text
+            assert "부엌에서 가스 냄새가 나요." in listing.text
+            assert "콘센트에 불꽃이 튀어요." in listing.text
+            assert "안녕하세요." not in listing.text and "두 번째 말" not in listing.text
             detail = await http.get(f"/staff/tickets/{first_id}")
             assert "긴급 · 가스" in detail.text and "연결 요청됨" in detail.text and "참고용 기한" not in detail.text
             assert 'href="tel:010-0000-1203">전화하기' in detail.text
+            assert detail.text.index("긴급 대응") < detail.text.index("접수 정보")
+            assert "위험 발화 · 부엌에서 가스 냄새가 나요." in detail.text
+            assert all(label not in detail.text for label in (
+                "확인된 접수 항목 없음", "위험 표현 (가스) · 101동 1203호", ">확인 필요<",
+            ))
             detail = await http.get(f"/staff/tickets/{second_id}")
             assert "긴급 · 전기" in detail.text and "연결됨" in detail.text
     asyncio.run(scenario())

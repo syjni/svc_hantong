@@ -5,8 +5,7 @@
   <a class="back-link" href="/staff/tickets">← 접수 목록</a>
   <h1 class="ptitle"><span class="num">{{ ticket.ticket_no }}</span> <span aria-hidden="true">·</span> {{ residence(home) }}</h1>
   <div class="badges detail-badges">
-    {% if ticket.urgent %}{{ urgent() }}{% endif %}
-    {{ status(ticket.status) }}
+    {% if ticket.urgent %}{{ urgent() }}{% else %}{{ status(ticket.status) }}{% endif %}
   </div>
 {% endblock %}
 {% block content %}
@@ -20,6 +19,13 @@
 
   <div class="dash dash--detail">
     <div class="stack">
+      {% if ticket.urgent %}
+        <section class="wcard wcard--urgent" aria-labelledby="urgent-response">
+          <h2 class="wcard__title" id="urgent-response">긴급 대응</h2>
+          <p><strong>{{ urgency[1] }}</strong>{% if call and call.transfer_target == "office" %} · 관리사무소{% endif %}</p>
+          {% for line in urgent_details %}<p>{{ line }}</p>{% endfor %}
+        </section>
+      {% endif %}
       <section class="wcard" aria-labelledby="details">
         <h2 class="wcard__title">접수 정보</h2>
         <dl class="data-grid" aria-label="접수 요약">
@@ -69,13 +75,6 @@
         {% endif %}
       </section>
 
-      {% if ticket.urgent %}
-        <section class="wcard wcard--urgent" aria-labelledby="urgent-response">
-          <h2 class="wcard__title" id="urgent-response">긴급 대응</h2>
-          <p><strong>{{ urgency[1] }}</strong>{% if call and call.transfer_target == "office" %} · 관리사무소{% endif %}</p>
-          {% if call and call.summary %}<p class="preserve-lines">{{ call.summary }}</p>{% endif %}
-        </section>
-      {% endif %}
       <section class="wcard visit-card" aria-labelledby="visit">
         <h2 class="wcard__title" id="visit">방문 일정</h2>
         <p class="muted">{% if ticket.visit_at %}{{ ticket.visit_at|local_time }} · {% endif %}한국 시간</p>

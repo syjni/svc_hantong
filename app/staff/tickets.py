@@ -13,7 +13,7 @@ from app.db.models import Call, CallTurn, Complex, Household, Notice, SMSLog, Ti
 from app.db.session import get_engine
 from app.llm.contracts import DialogState
 from app.staff.auth import csrf_token, redirect, require_csrf, require_staff
-from app.staff.presentation import STATUSES, deadline_label, local_time, render, urgent_labels
+from app.staff.presentation import HAZARDS, STATUSES, deadline_label, hazard_utterance, local_time, render, urgent_labels
 from app.web_ui import demo_complex_name
 
 router = APIRouter(prefix="/staff", dependencies=[Depends(require_staff)])
@@ -48,8 +48,15 @@ def list_tickets(request: Request, db: StaffDB, status: str = "", category: str 
     if status and status not in STATUSES and status != "urgent":
         raise HTTPException(422, "지원하는 접수 상태를 선택해 주세요.")
     status_order = case({key: index for index, key in enumerate(STATUSES)}, value=Ticket.status, else_=len(STATUSES))
+    first_statement = (
+        select(CallTurn.text)
+        .where(CallTurn.call_id == Ticket.call_id, CallTurn.speaker == "resident", func.trim(CallTurn.text) != "")
+        .order_by(CallTurn.seq, CallTurn.id)
+        .limit(1)
+        .scalar_subquery()
+    )
     query = (
-        select(Ticket, Household, Call.transfer_result)
+        select(Ticket, Household, Call.transfer_result, Call.summary, case((Ticket.urgent, first_statement)))
         .outerjoin(Household, Ticket.household_id == Household.id)
         .outerjoin(Call, Ticket.call_id == Call.id)
         .order_by(Ticket.urgent.desc(), status_order, Ticket.due_date, Ticket.received_at, Ticket.id)
@@ -68,12 +75,17 @@ def list_tickets(request: Request, db: StaffDB, status: str = "", category: str 
                             Ticket.due_date.between(now.date(), now.date() + timedelta(days=3))),
         *(func.count().filter(Ticket.status == key) for key in STATUSES),
     ).select_from(Ticket)).one()
-    rows = [
-        (ticket, home, urgent_labels(ticket.received_at, now, result) if ticket.urgent
-         else deadline_label(ticket.due_date, now.date()))
-        for ticket, home, result in db.execute(query)
-        if not category or category in ticket_categories(ticket)
-    ]
+    rows = []
+    for ticket, home, result, summary, first_text in db.execute(query):
+        if category and category not in ticket_categories(ticket):
+            continue
+        if ticket.urgent:
+            timing = urgent_labels(ticket.received_at, now, result)
+            urgent_summary = hazard_utterance(summary) or first_text or ticket.symptom or HAZARDS.get(ticket.hazard_type)
+        else:
+            timing = deadline_label(ticket.due_date, now.date())
+            urgent_summary = None
+        rows.append((ticket, home, timing, urgent_summary))
     visits = db.execute(
         select(Ticket, Household).outerjoin(Household, Ticket.household_id == Household.id)
         .where(Ticket.status == "SCHEDULED", Ticket.visit_at >= today, Ticket.visit_at < today + timedelta(days=1))
@@ -140,6 +152,17 @@ def _detail(
             .order_by(CallTurn.seq, CallTurn.id)
         ).all()
     resident_turns = [turn for turn in turns if turn.speaker == "resident"]
+    first_statement = next((turn.text for turn in resident_turns if turn.text.strip()), None)
+    urgent_details = []
+    if ticket.urgent:
+        summary = call.summary if call else None
+        urgent_details = [
+            line for line in (summary or "").splitlines()
+            if line and not line.startswith(("위험 표현 ", "위험 발화 ")) and line != "확인된 접수 항목 없음"
+        ]
+        risk_text = hazard_utterance(summary) or first_statement
+        if risk_text:
+            urgent_details.append(f"위험 발화 · {risk_text}")
     first_readback = next((turn.seq for turn in turns if turn.speaker == "hantong"
                            and turn.state == DialogState.AS_CONFIRM), None)
     corrections = [turn for turn in resident_turns if first_readback is not None
@@ -147,7 +170,7 @@ def _detail(
     return render(
         request, "ticket.html", section="tickets", csrf=csrf_token(request), ticket=ticket,
         home=home, call=call, turns=turns, contact=contact, urgency=urgency, messages=messages,
-        complex_name=demo_complex_name(db), first_statement=resident_turns[0].text if resident_turns else None,
+        complex_name=demo_complex_name(db), first_statement=first_statement, urgent_details=urgent_details,
         confirmation_turns=corrections, inquiry=latest_inquiry(db, ticket),
         saved=saved, error=error, status=422 if error else 200,
         visit_date=local_time(ticket.visit_at, "%Y-%m-%d") if visit_date is None else visit_date,

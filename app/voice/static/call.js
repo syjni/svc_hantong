@@ -24,7 +24,8 @@ let active;
 function setStatus(call, mode, message) {
   orb.dataset.mode = call.urgent ? 'urgent' : mode;
   status.classList.toggle('call__state--urgent', Boolean(call.urgent));
-  status.textContent = call.urgent ? `긴급 인계 · ${message}` : message;
+  const label = call.urgent ? '긴급 · 관리사무소에 연결 중' : message;
+  if (status.textContent !== label) status.textContent = label;
 }
 
 function enableKeypad(enabled = false) {
@@ -188,8 +189,7 @@ async function queueAudio(call, reply, chunk, audio) {
   if (!chunk.filler) reply.contentSound ??= start + audibleOffset(decoded, chunk.contentOffset ?? 0);
   if (!chunk.filler && !reply.captioned) {
     // An urgent announcement already has its own assertive live region.
-    if (reply.urgent) revealLatest(urgent);
-    else showCaption('hantong', reply.text);
+    if (!reply.urgent) showCaption('hantong', reply.text);
     if (reply.receipt) showReceipt(reply.receipt);
     reply.captioned = true;
   }
@@ -324,8 +324,9 @@ async function startCall(event) {
           showCaption('resident', message.residentText);
           if (message.urgent) {
             call.urgent = true;
-            urgent.hidden = false;
             urgentMessage.textContent = message.text;
+            urgent.hidden = false;
+            revealLatest(urgent);
           }
         }
         setStatus(call, 'thinking', '응답을 준비하고 있어요.');
