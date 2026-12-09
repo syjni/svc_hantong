@@ -30,7 +30,7 @@
       <div class="orb" id="call-orb" data-mode="idle">
         <button type="button" class="orb__button" aria-label="한통에게 전화 걸기">
           <span class="face" aria-hidden="true">
-            <img class="orb__img" src="{{ url_for('call_static', path='assets/orb.webp') }}" alt="" width="900" height="900">
+            <img class="orb__img" src="{{ url_for('call_static', path='assets/orb.webp') }}" alt="" width="900" height="900" draggable="false">
           </span>
         </button>
         <span class="orb__alert" aria-hidden="true">⚠︎</span>
@@ -46,7 +46,7 @@
         <div class="captions" id="caption" role="log" aria-label="통화 대화" tabindex="0">
           <div class="caption-empty">
             <p>무엇을 도와드릴까요?</p>
-            <p>얼굴을 눌러도 전화가 걸려요.</p>
+            <p>살짝 톡 누르면 전화가 걸려요.<br>옆으로 쭉 당겨 보세요.</p>
           </div>
         </div>
       </section>

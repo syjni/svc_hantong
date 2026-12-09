@@ -1,3 +1,5 @@
+import {enableOrbPlay} from './orb-play.js';
+
 const startButton = document.querySelector('#start');
 const endButton = document.querySelector('#end');
 const status = document.querySelector('#status');
@@ -250,6 +252,7 @@ function cleanup(call, message) {
 
 async function startCall(event) {
   if (active) return;
+  resetOrb();
   const trigger = event.currentTarget;
   phone.dataset.phase = 'connecting';
   phone.parentElement.scrollTop = 0;
@@ -341,6 +344,7 @@ async function startCall(event) {
   }
 }
 
+const resetOrb = enableOrbPlay(orbButton, phone);
 startButton.addEventListener('click', startCall);
 orbButton.addEventListener('click', startCall);
 

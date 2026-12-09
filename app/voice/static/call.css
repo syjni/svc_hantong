@@ -72,8 +72,14 @@
   padding: 0; cursor: pointer; transition: transform .18s ease;
 }
 .orb__button:disabled { cursor: default; opacity: 1; }
-.orb__button:enabled:hover { transform: translateY(-4px); }
-.orb__button:enabled:active { transform: scale(.95); }
+.phone[data-phase="welcome"] .orb__button {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.orb__button .face { pointer-events: none; }
 .face { display: block; position: relative; width: 100%; aspect-ratio: 1; }
 .orb__img { width: 100%; height: auto; filter: hue-rotate(145deg) saturate(.44) brightness(1.12) contrast(.98); }
 .face::before, .face::after {
@@ -84,6 +90,12 @@
 .face::after { right: 35%; }
 .orb .face { animation: breathe 4.5s ease-in-out infinite; }
 .orb .face::before, .orb .face::after { animation: blink 5.5s ease-in-out infinite; }
+.orb__button.is-playing { cursor: grabbing; }
+.orb__button.is-playing .face { animation: none; transform: var(--squish); }
+.orb__button.is-playing .face::before, .orb__button.is-playing .face::after {
+  animation: none;
+  transform: translate(var(--look-x), var(--look-y)) scaleY(var(--squint));
+}
 .orb[data-mode="speaking"] .face { --orb-scale: 1.06; animation-duration: 1.8s; }
 .orb[data-mode="listening"] .face { --orb-angle: -5deg; animation-duration: 3s; }
 .orb[data-mode="thinking"] .face { --orb-angle: 6deg; animation-duration: 2.5s; }
